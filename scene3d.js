@@ -167,6 +167,7 @@ let sceneTheme = 'dark';
 /* read whatever the <head> script already committed, so the first frame is right */
 if (document.documentElement.getAttribute('data-theme') === 'light') sceneTheme = 'light';
 
+const storyRoot = document.getElementById('deluge');
 const isMobile = window.matchMedia('(max-width: 820px)').matches;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 /* texture resolution — 1K maps on desktop for crisp PBR surfaces */
@@ -252,7 +253,7 @@ const state = {
     p: 0, targetP: 0, time: 0,
     pointer: new THREE.Vector2(), pointerSmooth: new THREE.Vector2(),
     fire: 0, water: 0, steam: 0, alarm: 0, flow: 0.2,
-    siren: 0, actIndex: -1, netStep: -1, ready: false, roll: 0,
+    siren: 0, actIndex: -1, ready: false, roll: 0,
 
     detect: 0,        // IR cameras on TK-001
     signal: 0,        // signal travelling camera -> FACP
@@ -886,7 +887,7 @@ function initRenderer() {
         antialias: !isMobile,
         powerPreference: 'high-performance'
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.75 : 2.25));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = SCENE_THEMES[sceneTheme].exposure;
@@ -909,7 +910,7 @@ function initRenderer() {
     // IBL scale is applied by applyEnvIntensity() once the world is built.
     pmrem.dispose();
 
-    if (!isMobile) {
+    if (!isMobile && (navigator.hardwareConcurrency ?? 8) > 4 && (navigator.deviceMemory ?? 8) > 4) {
         // default composer target is HalfFloat — true HDR chain so bloom
         // reads real energy from fire/emissives instead of clamped LDR
         composer = new EffectComposer(renderer);
@@ -2919,14 +2920,15 @@ const SHOT_DEFS = [
 ];
 
 function measureChapters() {
-    const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    const storyTop = storyRoot.getBoundingClientRect().top + window.scrollY;
+    const scrollDistance = Math.max(1, storyTop + storyRoot.offsetHeight - window.innerHeight);
     const ranges = {};
-    document.querySelectorAll('[data-act]').forEach(el => {
+    storyRoot.querySelectorAll('[data-act]').forEach(el => {
         const rect = el.getBoundingClientRect();
         const top = rect.top + window.scrollY;
         ranges[el.dataset.act] = {
-            start: Math.min(0.999, top / maxScroll),
-            end: Math.min(1, (top + rect.height) / maxScroll)
+            start: el.dataset.act === 'hero' ? 0 : Math.min(0.999, top / scrollDistance),
+            end: Math.min(1, (top + rect.height) / scrollDistance)
         };
     });
     if (ranges.resolution) ranges.resolution.end = 1;
@@ -3711,29 +3713,30 @@ function updateHud() {
         state.actIndex = idx;
         window.dispatchEvent(new CustomEvent('safyron:act', { detail: { index: idx } }));
     }
-    const net = chapterRanges.network;
-    if (net) {
-        const nt = THREE.MathUtils.clamp((state.p - net.start) / Math.max(1e-5, net.end - net.start), 0, 1);
-        const step = Math.min(5, Math.floor(nt * 6));
-        if (step !== state.netStep) {
-            state.netStep = step;
-            window.dispatchEvent(new CustomEvent('safyron:network', { detail: { index: step, t: nt } }));
-        }
-    }
-
 }
 
 function getScrollProgress() {
-    const doc = document.documentElement;
-    return THREE.MathUtils.clamp(
-        window.scrollY / Math.max(1, doc.scrollHeight - window.innerHeight), 0, 1
-    );
+    const scrollDistance = storyRoot.getBoundingClientRect().bottom + window.scrollY - window.innerHeight;
+    return THREE.MathUtils.clamp(window.scrollY / Math.max(1, scrollDistance), 0, 1);
 }
 
 /* ---------- main loop ---------- */
+let frameId = null;
+
+function syncRendering() {
+    const shouldRender = storyRoot.hasAttribute('data-scene') && !storyRoot.hasAttribute('data-offscreen')
+        && !document.hidden;
+    if (shouldRender && frameId === null) {
+        clock.getDelta();
+        frameId = requestAnimationFrame(tick);
+    } else if (!shouldRender && frameId !== null) {
+        cancelAnimationFrame(frameId);
+        frameId = null;
+    }
+}
+
 function tick() {
-    requestAnimationFrame(tick);
-    if (document.hidden) return;
+    frameId = requestAnimationFrame(tick);
     const dt = Math.min(clock.getDelta(), 0.05);
     state.targetP = getScrollProgress();
     state.p = reducedMotion ? state.targetP : THREE.MathUtils.damp(state.p, state.targetP, 3.4, dt);
@@ -3772,6 +3775,7 @@ let resizeTimer = null;
 function onResize() {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
+        if (!storyRoot.hasAttribute('data-scene')) return;
         camera.aspect = window.innerWidth / window.innerHeight;
         camera.updateProjectionMatrix();
         renderer.setSize(window.innerWidth, window.innerHeight);
@@ -3815,10 +3819,8 @@ function init() {
         // theme once so the first frame is right when booting light
         applySceneTheme(sceneTheme);
         window.addEventListener('resize', onResize);
-        window.addEventListener('load', () => {
-            measureChapters();
-            buildCameraRig();
-        });
+        document.addEventListener('visibilitychange', syncRendering);
+        storyRoot.addEventListener('scenevisibility', syncRendering);
         window.addEventListener('pointermove', onPointerMove, { passive: true });
         renderer.domElement.addEventListener('webglcontextlost', (e) => {
             e.preventDefault();
@@ -3835,7 +3837,8 @@ function init() {
             rig, chapterRanges, SCENE_THEMES, applySceneTheme,
             get sceneTheme() { return sceneTheme; },
             smokeSys, steamSys, pilotSys, fireLight, poolLight, flareLight };
-        tick();
+        storyRoot.dataset.initialised = 'true';
+        syncRendering();
     } catch (err) {
         fail(err);
     }
@@ -3897,7 +3900,14 @@ function applySceneTheme(theme) {
 // the DOM layer dispatches this; register before init() so an early toggle
 // (or a restored preference) is never missed
 window.addEventListener('safyron:theme', function (e) {
-    if (e && e.detail && e.detail.theme) applySceneTheme(e.detail.theme);
+    applySceneTheme(e.detail?.theme);
 });
 
-init();
+export function startScene() {
+    if (!storyRoot.dataset.initialised) {
+        init();
+    } else {
+        onResize();
+        syncRendering();
+    }
+}

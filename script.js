@@ -1,249 +1,190 @@
-/* Safyron Engineering — UI layer: navigation, captions, HUD, loader, and fallback */
-(function () {
-    'use strict';
+const header = document.querySelector('.site-header');
+const menuToggle = document.querySelector('.menu-toggle');
+const mobileNav = matchMedia('(max-width: 1023px)');
 
-    var siteHeader = document.querySelector('.site-header');
-    var navToggle = document.querySelector('.nav-toggle');
-    var navLinks = document.querySelectorAll('#mainNav a, #mainNav button');
-    var languageButtons = document.querySelectorAll('[data-language]');
-    var MOBILE_NAV_BREAKPOINT = 960;
-
-    /* ---------- language (English / French) ---------- */
-    var LANGUAGE_KEY = 'safyron-language';
-    var currentLanguage = 'en';
-    try {
-        currentLanguage = localStorage.getItem(LANGUAGE_KEY) === 'fr' ? 'fr' : 'en';
-    } catch (e) {
-        currentLanguage = 'en';
+document.documentElement.classList.add('js');
+menuToggle.hidden = false;
+menuToggle.addEventListener('click', () => toggleMenu(!header.hasAttribute('data-menu-open')));
+mobileNav.addEventListener('change', () => toggleMenu(false));
+document.addEventListener('click', (event) => {
+    if (!header.contains(event.target)) toggleMenu(false);
+});
+document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && header.hasAttribute('data-menu-open')) {
+        toggleMenu(false);
+        menuToggle.focus();
     }
+});
 
-    function applyLanguage(language, persist) {
-        currentLanguage = language === 'fr' ? 'fr' : 'en';
-        document.documentElement.lang = currentLanguage;
-        document.querySelectorAll('[data-en][data-fr]').forEach(function (element) {
-            element.textContent = element.getAttribute('data-' + currentLanguage);
-        });
-        document.querySelectorAll('[data-en-placeholder][data-fr-placeholder]').forEach(function (element) {
-            element.setAttribute('placeholder', element.getAttribute('data-' + currentLanguage + '-placeholder'));
-        });
-        languageButtons.forEach(function (button) {
-            var selected = button.getAttribute('data-language') === currentLanguage;
-            button.setAttribute('aria-pressed', String(selected));
-        });
-        var languageGroup = document.querySelector('.language-toggle');
-        if (languageGroup) {
-            languageGroup.setAttribute('aria-label', currentLanguage === 'fr' ? 'Choisir la langue' : 'Choose language');
+function toggleMenu(open) {
+    header.toggleAttribute('data-menu-open', open);
+    menuToggle.setAttribute('aria-expanded', String(open));
+}
+
+const deluge = document.querySelector('#deluge');
+if (deluge) loadDeluge(deluge);
+
+function loadDeluge(root) {
+    const display = matchMedia('(min-width: 1024px) and (min-height: 560px) and (prefers-reduced-motion: no-preference)');
+    const connection = navigator.connection;
+    const limitedConnection = () => connection?.saveData || ['slow-2g', '2g', '3g'].includes(connection?.effectiveType);
+    const hero = root.querySelector('.hero');
+    const beats = [...root.querySelectorAll('[data-story-beat]')];
+    const panels = beats.map((beat) => beat.querySelector('[data-story-panel]'));
+    let activePanel = null;
+    let storyFrame = 0;
+    let startScene;
+    let inView = false;
+    let loading = false;
+    let unavailable = false;
+
+    const updateStory = () => {
+        storyFrame = 0;
+        const readingLine = window.innerHeight * .32;
+        let nextPanel = null;
+        if (root.dataset.scene === 'ready' && inView && root.getBoundingClientRect().bottom > readingLine) {
+            for (let i = 0; i < beats.length; i++) {
+                if (beats[i].getBoundingClientRect().top > readingLine) break;
+                nextPanel = panels[i];
+            }
         }
-        document.title = currentLanguage === 'fr'
-            ? 'Safyron Engineering | Sécurité des procédés et protection incendie'
-            : 'Safyron Engineering | Process Safety & Fire Protection';
-        var bookingClose = document.querySelector('.booking-close');
-        if (bookingClose) {
-            var closeLabel = bookingClose.getAttribute('data-' + currentLanguage + '-label');
-            bookingClose.setAttribute('aria-label', closeLabel);
-            bookingClose.setAttribute('title', closeLabel);
+        if (nextPanel === activePanel) return;
+        const focusWasInCard = activePanel?.contains(document.activeElement);
+        for (const panel of panels) {
+            panel.toggleAttribute('data-active', panel === nextPanel);
+            panel.inert = panel !== nextPanel;
         }
-        if (themeToggle) {
-            var themeLabel = currentLanguage === 'fr'
-                ? (currentTheme() === 'dark' ? 'Passer en mode clair' : 'Passer en mode sombre')
-                : (currentTheme() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
-            themeToggle.setAttribute('aria-label', themeLabel);
-            themeToggle.setAttribute('title', themeLabel);
+        activePanel = nextPanel;
+        if (focusWasInCard) {
+            const focusTarget = nextPanel?.querySelector('h2') ??
+                (hero.getBoundingClientRect().bottom > readingLine
+                    ? hero.querySelector('.hero-story-links a')
+                    : document.getElementById('offre'));
+            focusTarget.focus({ preventScroll: true });
         }
-        if (navToggle) {
-            var navIsOpen = navToggle.getAttribute('aria-expanded') === 'true';
-            navToggle.setAttribute('aria-label', currentLanguage === 'fr'
-                ? (navIsOpen ? 'Fermer le menu' : 'Ouvrir le menu')
-                : (navIsOpen ? 'Close navigation menu' : 'Open navigation menu'));
-        }
-        if (persist) {
-            try { localStorage.setItem(LANGUAGE_KEY, currentLanguage); } catch (e) { /* private mode */ }
-        }
-        window.dispatchEvent(new CustomEvent('safyron:language', { detail: { language: currentLanguage } }));
-    }
-
-    languageButtons.forEach(function (button) {
-        button.addEventListener('click', function () {
-            applyLanguage(button.getAttribute('data-language'), true);
-        });
-    });
-    applyLanguage(currentLanguage, false);
-
-    /* ---------- theme (dark / light) ----------
-       The <html data-theme> attribute is the single source of truth; CSS does all
-       the work. This block only flips the attribute, persists the choice, and
-       notifies the 3D scene (which owns its own palette) via a CustomEvent. */
-    var THEME_KEY = 'safyron-theme';
-    var root = document.documentElement;
-    var themeToggle = document.getElementById('themeToggle');
-    var systemLight = window.matchMedia('(prefers-color-scheme: light)');
-
-    function currentTheme() {
-        return root.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
-    }
-
-    function syncToggle(theme) {
-        if (!themeToggle) return;
-        var toLight = theme === 'dark';
-        themeToggle.setAttribute('aria-pressed', String(theme === 'light'));
-        var label = currentLanguage === 'fr'
-            ? (toLight ? 'Passer en mode clair' : 'Passer en mode sombre')
-            : (toLight ? 'Switch to light mode' : 'Switch to dark mode');
-        themeToggle.setAttribute('aria-label', label);
-        themeToggle.setAttribute('title', label);
-    }
-
-    function applyTheme(theme, persist) {
-        root.setAttribute('data-theme', theme);
-        syncToggle(theme);
-        var meta = document.getElementById('themeColorMeta');
-        if (meta) meta.setAttribute('content', theme === 'light' ? '#eef2f8' : '#050b16');
-        if (persist) {
-            try { localStorage.setItem(THEME_KEY, theme); } catch (e) { /* private mode */ }
-        }
-        // the 3D canvas keeps its own colour pipeline and listens for this
-        window.dispatchEvent(new CustomEvent('safyron:theme', { detail: { theme: theme } }));
-    }
-
-    // the inline <head> script already set the attribute before first paint —
-    // just bring the button's label in line with it
-    syncToggle(currentTheme());
-
-    if (themeToggle) {
-        themeToggle.addEventListener('click', function () {
-            applyTheme(currentTheme() === 'light' ? 'dark' : 'light', true);
-        });
-    }
-
-    // follow the OS only while the visitor hasn't made an explicit choice
-    var onSystemChange = function (e) {
-        var saved = null;
-        try { saved = localStorage.getItem(THEME_KEY); } catch (err) { /* ignore */ }
-        if (!saved) applyTheme(e.matches ? 'light' : 'dark', false);
     };
-    if (systemLight.addEventListener) systemLight.addEventListener('change', onSystemChange);
-    else if (systemLight.addListener) systemLight.addListener(onSystemChange);
-
-    /* ---------- mobile nav ---------- */
-    function setMobileNavState(isOpen) {
-        siteHeader.classList.toggle('nav-open', isOpen);
-        navToggle.setAttribute('aria-expanded', String(isOpen));
-        navToggle.setAttribute('aria-label', currentLanguage === 'fr'
-            ? (isOpen ? 'Fermer le menu' : 'Ouvrir le menu')
-            : (isOpen ? 'Close navigation menu' : 'Open navigation menu'));
-    }
-    navToggle.addEventListener('click', function () {
-        setMobileNavState(navToggle.getAttribute('aria-expanded') !== 'true');
-    });
-    navLinks.forEach(function (link) {
-        link.addEventListener('click', function () {
-            if (window.innerWidth <= MOBILE_NAV_BREAKPOINT) setMobileNavState(false);
-        });
-    });
-    document.addEventListener('click', function (event) {
-        if (
-            window.innerWidth <= MOBILE_NAV_BREAKPOINT &&
-            siteHeader.classList.contains('nav-open') &&
-            !siteHeader.contains(event.target)
-        ) setMobileNavState(false);
-    });
-    document.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape') setMobileNavState(false);
-    });
-    window.addEventListener('resize', function () {
-        if (window.innerWidth > MOBILE_NAV_BREAKPOINT) setMobileNavState(false);
-    });
-
-    /* ---------- HUD ---------- */
-    var ACT_TITLES = {
-        en: ['Overview', 'Detection & control', 'Valve & foam', 'Tank response', 'Fire pumps', 'All clear'],
-        fr: ['Vue d’ensemble', 'Détection & commande', 'Vannes & mousse', 'Protection des bacs', 'Pompes incendie', 'Fin d’intervention']
+    const queueStoryUpdate = () => {
+        if (!storyFrame && root.dataset.scene === 'ready') storyFrame = requestAnimationFrame(updateStory);
     };
-    var hudDots = document.querySelectorAll('#hudRail .hud-dot');
-    var hudIndex = document.getElementById('hudIndex');
-    var hudTitle = document.getElementById('hudTitle');
-    var activeActIndex = 0;
-    window.addEventListener('safyron:act', function (e) {
-        activeActIndex = e.detail.index;
-        hudDots.forEach(function (dot, k) { dot.classList.toggle('is-active', k === activeActIndex); });
-        hudIndex.textContent = String(activeActIndex + 1).padStart(2, '0') + ' / 06';
-        hudTitle.textContent = ACT_TITLES[currentLanguage][activeActIndex] || '';
-    });
-    window.addEventListener('safyron:language', function () {
-        hudTitle.textContent = ACT_TITLES[currentLanguage][activeActIndex] || '';
-    });
 
-    /* ---------- network service steps ---------- */
-    var steps = document.querySelectorAll('#networkSteps .step');
-    var progressBar = document.getElementById('networkProgressBar');
-    var currentStep = -1;
-    window.addEventListener('safyron:network', function (e) {
-        if (e.detail.index !== currentStep) {
-            currentStep = e.detail.index;
-            steps.forEach(function (s, k) { s.classList.toggle('is-active', k === currentStep); });
+    const syncVisibility = () => {
+        root.toggleAttribute('data-offscreen', !inView);
+        root.dispatchEvent(new Event('scenevisibility'));
+        queueStoryUpdate();
+    };
+    const disable = () => {
+        root.removeAttribute('data-scene');
+        activePanel = null;
+        for (const panel of panels) {
+            panel.removeAttribute('data-active');
+            panel.inert = false;
         }
-        progressBar.style.transform = 'scaleX(' + e.detail.t.toFixed(3) + ')';
-    });
-    if (steps.length) { currentStep = 0; steps[0].classList.add('is-active'); }
+        syncVisibility();
+    };
+    const ready = () => {
+        if (!display.matches || !root.hasAttribute('data-scene')) return;
+        root.dataset.scene = 'ready';
+        for (const panel of panels) panel.inert = true;
+        updateStory();
+    };
+    const handleError = () => {
+        unavailable = true;
+        disable();
+    };
 
-    /* ---------- loader ---------- */
-    var loader = document.getElementById('loader');
-    var loaderBar = document.getElementById('loaderBar');
-    var loaderText = document.getElementById('loaderText');
-    var loaderDone = false;
-    function finishLoader() {
-        if (loaderDone) return;
-        loaderDone = true;
-        loaderBar.style.width = '100%';
-        loaderText.textContent = currentLanguage === 'fr' ? 'Système de protection opérationnel' : 'Protection grid online';
-        setTimeout(function () { loader.classList.add('done'); }, 350);
-    }
-    window.addEventListener('safyron:ready', finishLoader);
-    setTimeout(function () { if (!loaderDone) loaderBar.style.width = '72%'; }, 400);
+    window.addEventListener('safyron:ready', ready, { once: true });
+    window.addEventListener('safyron:error', handleError);
 
-    function showSceneError() {
-        loaderText.textContent = currentLanguage === 'fr'
-            ? 'Scène 3D indisponible. Vérifiez WebGL puis rechargez la page.'
-            : '3D scene unavailable. Check WebGL support and reload.';
-        loaderBar.style.width = '100%';
-        loaderBar.style.background = 'var(--danger-ink)';
-    }
-    window.addEventListener('safyron:error', showSceneError);
-    document.addEventListener('error', function (event) {
-        if (event.target instanceof HTMLScriptElement && event.target.type === 'module') {
-            showSceneError();
+    async function enable() {
+        if (loading || unavailable || !display.matches || limitedConnection() || !inView || root.hasAttribute('data-scene')) return;
+        loading = true;
+        try {
+            if (!startScene) {
+                const probe = document.createElement('canvas').getContext('webgl2');
+                if (!probe) { unavailable = true; return; }
+                probe.getExtension('WEBGL_lose_context')?.loseContext();
+                ({ startScene } = await import('/scene3d.js'));
+            }
+            // Keep the static cards in place if someone has already started reading them.
+            if (!display.matches || limitedConnection() || !inView || hero.getBoundingClientRect().bottom < innerHeight * .22) return;
+            root.dataset.scene = 'loading';
+            startScene();
+            if (root.dataset.scene === 'loading' && root.dataset.initialised) ready();
+        } catch (error) {
+            console.error('Unable to load the deluge scene', error);
+            handleError();
+        } finally {
+            loading = false;
         }
-    }, true);
-
-    /* ---------- booking preview ---------- */
-    var bookingDialog = document.getElementById('bookingDialog');
-    var bookingForm = document.getElementById('bookingForm');
-    var bookingDate = document.getElementById('bookingDate');
-    var bookingFeedback = document.getElementById('bookingFeedback');
-    var today = new Date();
-    if (bookingDate) {
-        bookingDate.min = [
-            today.getFullYear(),
-            String(today.getMonth() + 1).padStart(2, '0'),
-            String(today.getDate()).padStart(2, '0')
-        ].join('-');
     }
-    document.querySelectorAll('.booking-trigger').forEach(function (button) {
-        button.addEventListener('click', function () {
-            bookingFeedback.textContent = '';
-            bookingDialog.showModal();
+
+    const observer = new IntersectionObserver(([entry]) => {
+        inView = entry.isIntersecting;
+        syncVisibility();
+        if (inView) requestAnimationFrame(() => setTimeout(enable, 0));
+    }, { rootMargin: '-84px 0px 0px 0px' });
+    observer.observe(root);
+    window.addEventListener('scroll', queueStoryUpdate, { passive: true });
+    window.addEventListener('resize', queueStoryUpdate);
+
+    const cardObserver = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+            if (!entry.isIntersecting || root.hasAttribute('data-scene')) continue;
+            entry.target.setAttribute('data-entered', '');
+            cardObserver.unobserve(entry.target);
+        }
+    }, { threshold: .18 });
+    panels.forEach((panel) => cardObserver.observe(panel));
+    const reconcile = () => {
+        if (display.matches && !limitedConnection()) enable();
+        else disable();
+    };
+    display.addEventListener('change', reconcile);
+    connection?.addEventListener('change', reconcile);
+}
+
+const contact = document.querySelector('#enquiry');
+if (contact) {
+    const needs = [...contact.querySelectorAll('input[name="need"]')];
+    const topic = new URLSearchParams(location.search).get('need');
+    const selected = needs.find((input) => input.value === topic);
+    if (selected) selected.checked = true;
+
+    if (contact.hasAttribute('data-contact-form')) {
+        const status = contact.querySelector('[data-contact-status]');
+        const submit = contact.querySelector('button[type="submit"]');
+        const attachment = contact.elements.attachment;
+        const validateNeeds = () => needs[0].setCustomValidity(
+            needs.some((input) => input.checked) ? '' : contact.dataset.needError
+        );
+        const validateFile = () => attachment.setCustomValidity(
+            attachment.files[0]?.size > 10 * 1024 * 1024 ? contact.dataset.fileError : ''
+        );
+        needs.forEach((input) => input.addEventListener('change', validateNeeds));
+        attachment.addEventListener('change', validateFile);
+        validateNeeds();
+
+        contact.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            validateNeeds();
+            validateFile();
+            if (!contact.reportValidity()) return;
+            submit.disabled = true;
+            status.textContent = '';
+            try {
+                const response = await fetch(contact.action, {
+                    method: 'POST', headers: { Accept: 'application/json' }, body: new FormData(contact)
+                });
+                if (!response.ok) throw new Error('Form service rejected the enquiry');
+                contact.reset();
+                validateNeeds();
+                status.textContent = contact.dataset.success;
+            } catch {
+                status.textContent = contact.dataset.error;
+            } finally {
+                submit.disabled = false;
+                status.focus();
+            }
         });
-    });
-    document.querySelector('.booking-close').addEventListener('click', function () {
-        bookingDialog.close();
-    });
-    bookingDialog.addEventListener('click', function (event) {
-        if (event.target === bookingDialog) bookingDialog.close();
-    });
-    bookingForm.addEventListener('submit', function (event) {
-        event.preventDefault();
-        bookingFeedback.textContent = currentLanguage === 'fr'
-            ? 'Prévisualisation uniquement : votre sélection n’est pas envoyée et aucun rendez-vous n’est réservé.'
-            : 'Preview only: your selection is not submitted and no meeting has been booked.';
-    });
-})();
+    }
+}
