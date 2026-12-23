@@ -11,6 +11,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { buildDesert } from './desert.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 /* =====================================================================
@@ -118,29 +119,29 @@ const COLORS = {
    -------------------------------------------------------------------------- */
 const SCENE_THEMES = {
     dark: {
-        bg: 0x050b16,          // scene background / fog base
+        bg: 0x605375,          // scene background / fog base
         warm: 0x1a0d06,        // background tint as the dike fire grows
         cool: 0x04101f,        // background tint in the resolution act
         bgRed: 0x2b0806,       // siren wash on the background
-        hemiSky: 0x3a5aa8,     // hemisphere light sky term
-        hemiGround: 0x05070d,  // hemisphere light ground term
+        hemiSky: 0x899dd9,     // hemisphere light sky term
+        hemiGround: 0x674344,  // hemisphere light ground term
         hemiWarm: 0x8a4520,    // hemisphere tint under fire load
         hemiCool: 0x4a86c8,    // hemisphere tint during cooling
         hemiRed: 0x8a1a14,     // hemisphere tint under siren
         hemiBase: 0.55,        // baseline hemisphere intensity
-        dir: 0x9fc4ff,         // key light colour
-        dirIntensity: 1.2,
-        rim: 0x2a4a8f,         // fill/rim light colour
+        dir: 0xff975a,         // key light colour
+        dirIntensity: 1.05,
+        rim: 0x6886cf,         // fill/rim light colour
         rimIntensity: 0.5,
-        skyTop: 0x020409,      // sky dome zenith
-        skyHorizon: 0x0b1c34,  // sky dome horizon
+        skyTop: 0x152352,      // sky dome zenith
+        skyHorizon: 0xef8352,  // sky dome horizon
         exposure: 1.12,
         fogDensity: 0.006,
         stars: true,
         envIntensity: 0.55
     },
     light: {
-        bg: 0xb9cfe4,          // hazy daylight sky, not white — keeps depth
+        bg: 0xf1d5b7,          // hazy daylight sky, not white — keeps depth
         warm: 0xbfae9a,
         cool: 0xc9dcec,
         bgRed: 0xc9a79e,
@@ -150,12 +151,12 @@ const SCENE_THEMES = {
         hemiCool: 0xa8c8e8,
         hemiRed: 0xc08a80,
         hemiBase: 1.35,        // daylight needs far more ambient bounce
-        dir: 0xfff4e2,         // warm daylight key
-        dirIntensity: 2.1,
+        dir: 0xffd398,         // warm daylight key
+        dirIntensity: 2.65,
         rim: 0xa8c4e8,         // cool sky bounce from behind
         rimIntensity: 0.95,
-        skyTop: 0x7ea8d4,
-        skyHorizon: 0xdce8f4,
+        skyTop: 0x568ec7,
+        skyHorizon: 0xffe3bc,
         exposure: 1.0,         // pull back — the scene is already brighter
         fogDensity: 0.0055,
         stars: false,
@@ -168,7 +169,7 @@ let sceneTheme = 'dark';
 if (document.documentElement.getAttribute('data-theme') === 'light') sceneTheme = 'light';
 
 const storyRoot = document.getElementById('deluge');
-const isMobile = window.matchMedia('(max-width: 820px)').matches;
+const isMobile = window.matchMedia('(max-width: 1023px), (max-height: 559px), (pointer: coarse)').matches;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 /* texture resolution — 1K maps on desktop for crisp PBR surfaces */
 const TEX = isMobile ? 512 : 1024;
@@ -188,7 +189,7 @@ let splashDisc, splashRing, runwayLights;
 let smokeSys, steamSys, pilotSys, poolLight;
 const fires = [];
 let fireLight, flareLight, hemiLight;
-let starsMat, grid, heatHaze, flareSpriteMat, fireGlowMat;
+let starsMat, heatHaze, flareSpriteMat, fireGlowMat;
 let starPoints = null;
 let sirenLight, skyMat;
 const sirenLamps = [];
@@ -718,45 +719,49 @@ void main() {
     vec3 col = mix(vec3(0.60, 0.66, 0.74), vec3(0.70, 0.74, 0.81), vSeed * 0.5);
     gl_FragColor = vec4(col, alpha);
 }`;
-/* ---------- ring emitter: cylindrical curtain (roof cooling ring / dike foam) ---------- */
+/* Roof cooling spray. Each nozzle has an independent fan of droplets.
+   Clear the roof curb quickly, then let gravity stretch the falling streams. */
 const RING_VERT = `
 attribute float aSeed;
 attribute float aSize;
 uniform float uTime;
 uniform float uIntensity;
-uniform float uSpeed;
-uniform float uRise;
 uniform float uRadius;
-uniform float uGrav;
+uniform float uHeight;
+uniform float uNozzles;
 varying float vFade;
 varying float vSeed;
+varying float vFall;
 void main() {
-    vSeed = aSeed;
-    float T = fract(uTime * 0.42 + aSeed) * (1.0 / 0.42);
-    float ang = aSeed * 6.28318;
-    vec3 radial = vec3(cos(ang), 0.0, sin(ang));
-    // curtain starts at the ring radius, travels out and falls down the shell
-    vec3 p = radial * (uRadius + uSpeed * T)
-           + vec3(0.0, uRise * T + 0.5 * uGrav * T * T, 0.0);
-    vFade = smoothstep(0.0, 0.08, T * 0.42) * (1.0 - smoothstep(0.7, 1.0, T * 0.42));
+    float nozzle = floor(aSeed * uNozzles);
+    float seed = fract(aSeed * 723.37);
+    float life = fract(uTime * (0.58 + seed * 0.075) + fract(aSeed * 193.51));
+    float spread = 1.0 - exp(-5.0 * life);
+    float angle = 6.283185 * nozzle / uNozzles + (fract(aSeed * 457.9) - 0.5) * 0.34 * spread;
+    float radius = uRadius + 1.13 * (1.0 - exp(-13.0 * life))
+                 + life * (0.04 + 0.72 * seed);
+    float height = life * ((3.8 + seed) * (1.0 - life) - uHeight * life);
+    vec3 p = vec3(radius * cos(angle), height, radius * sin(angle));
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    gl_PointSize = aSize * uIntensity * (0.7 + 0.5 * aSeed) * (150.0 / max(0.1, -mv.z));
+    vSeed = seed;
+    vFall = smoothstep(0.16, 0.75, life);
+    vFade = smoothstep(0.0, 0.045, life) * (1.0 - smoothstep(0.97, 1.0, life));
+    gl_PointSize = clamp(aSize * (1.0 + vFall) * 88.0 / max(0.1, -mv.z), 1.5, 30.0);
     gl_Position = projectionMatrix * mv;
 }`;
 const RING_FRAG = `
 uniform float uIntensity;
-uniform vec3 uColor;
 varying float vFade;
 varying float vSeed;
+varying float vFall;
 void main() {
-    vec2 uv = gl_PointCoord - 0.5;
-    float d = length(uv) * 2.0;
-    // a shell-cooling curtain is thin water mist seen edge-on, not a white wall
-    float body = exp(-d * d * 4.0);
-    float alpha = body * 0.22 * uIntensity * vFade;
-    // the curtain's tint is scaled down so even fully stacked it stays below
-    // the bloom threshold — water mist should read as wet, never as glowing
-    gl_FragColor = vec4(uColor * (0.45 + vSeed * 0.18), alpha);
+    vec2 uv = gl_PointCoord * 2.0 - 1.0;
+    float mist = exp(-dot(uv, uv) * 4.5);
+    uv.x *= 1.25 + vFall * 3.2;
+    float drop = exp(-dot(uv, uv) * 3.0);
+    float alpha = (mist * 0.09 + drop * 0.72) * uIntensity * vFade;
+    vec3 water = mix(vec3(0.11, 0.48, 0.83), vec3(0.76, 0.93, 1.0), vSeed);
+    gl_FragColor = vec4(water, alpha);
 }`;
 
 /* ---------- foam blanket emitter: fills the dike from the low-level outlets ---------- */
@@ -802,10 +807,9 @@ void main() {
     gl_FragColor = vec4(col, alpha);
 }`;
 
-/* ---------- foam dispenser: short, gentle discharge into the nearby dike ----------
-   Local +Z points into the dike (the jet group is yawed 180 deg), +Y is up.
-   Keep the throw low and short so the foam pours beside the monitor. */
+/* Local +Z follows the barrel heading. The trajectory ends at the bund floor. */
 const FOAM_JET_VERT = `
+uniform vec3 uArc; // horizontal reach, initial rise, vertical drop
 attribute float aSeed;
 attribute float aSize;
 uniform float uTime;
@@ -815,13 +819,11 @@ varying float vSeed;
 void main() {
     float life = fract(uTime * 0.45 + aSeed * 7.31);
     vLife = life; vSeed = aSeed;
-    // Short low-flow pour: a small fan falls within a few metres of the nozzle.
-    float T = life * 1.35;
-    float vz = 2.0 + fract(aSeed * 17.3) * 0.45;
-    float vy = 0.65 + fract(aSeed * 29.7) * 0.2;
-    float vx = (fract(aSeed * 53.9) - 0.5) * 0.32;
-    vec3 p = vec3(vx * T, vy * T - 2.1 * T * T, vz * T);
-    p.x += sin(uTime * 2.2 + aSeed * 43.0) * 0.025;
+    float spread = life * life;
+    float drift = (fract(aSeed * 53.9) - 0.5) * 1.35 * spread;
+    float reach = uArc.x + (fract(aSeed * 17.3) - 0.5) * 1.35 * life;
+    float rise = uArc.y + (fract(aSeed * 29.7) - 0.5) * 1.6;
+    vec3 p = vec3(drift, life * (rise * (1.0 - life) - uArc.z * life), reach * life);
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_PointSize = aSize * (0.5 + life * 1.4) * uIntensity * (150.0 / max(0.1, -mv.z));
     gl_Position = projectionMatrix * mv;
@@ -836,7 +838,7 @@ void main() {
     // same chalky, sub-bloom foam body as the blanket: a thrown jet is
     // aerated foam, slightly brighter than the floor layer but still dim
     float alpha = exp(-d * d * 3.0) * 0.36 * uIntensity;
-    alpha *= smoothstep(0.0, 0.07, vLife) * (1.0 - smoothstep(0.8, 1.0, vLife));
+    alpha *= smoothstep(0.0, 0.07, vLife) * (1.0 - smoothstep(0.96, 1.0, vLife));
     vec3 col = mix(vec3(0.55, 0.59, 0.67), vec3(0.70, 0.73, 0.80), vSeed * 0.6);
     gl_FragColor = vec4(col, alpha);
 }`;
@@ -887,8 +889,9 @@ function initRenderer() {
         antialias: !isMobile,
         powerPreference: 'high-performance'
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    const { clientWidth: width, clientHeight: height } = renderer.domElement;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.5));
+    renderer.setSize(width, height, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = SCENE_THEMES[sceneTheme].exposure;
     renderer.shadowMap.enabled = true;
@@ -901,7 +904,7 @@ function initRenderer() {
     scene.background = new THREE.Color(SCENE_THEMES[sceneTheme].bg);
     scene.fog = new THREE.FogExp2(SCENE_THEMES[sceneTheme].bg, SCENE_THEMES[sceneTheme].fogDensity);
 
-    camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 420);
+    camera = new THREE.PerspectiveCamera(55, width / height, 0.1, 420);
     camera.position.set(46, 27, 64);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -915,7 +918,7 @@ function initRenderer() {
         // reads real energy from fire/emissives instead of clamped LDR
         composer = new EffectComposer(renderer);
         composer.setPixelRatio(renderer.getPixelRatio());
-        composer.setSize(window.innerWidth, window.innerHeight);
+        composer.setSize(width, height);
 
         // 1 — geometry + lighting → HDR target
         composer.addPass(new RenderPass(scene, camera));
@@ -928,7 +931,7 @@ function initRenderer() {
         // genuinely over-range sources bloom now: fire (col * heat reaches ~1.75)
         // and the additive lamps / flare sprites.
         bloomPass = new UnrealBloomPass(
-            new THREE.Vector2(window.innerWidth, window.innerHeight),
+            new THREE.Vector2(width, height),
             0.34,   // strength
             0.5,    // radius — tight enough that glow hugs its source
             0.88    // threshold — true HDR emitters only, foam stays matte
@@ -937,8 +940,8 @@ function initRenderer() {
 
         // 3 — SMAA anti-aliasing
         composer.addPass(new SMAAPass(
-            window.innerWidth * renderer.getPixelRatio(),
-            window.innerHeight * renderer.getPixelRatio()
+            width * renderer.getPixelRatio(),
+            height * renderer.getPixelRatio()
         ));
 
         // 4 — tone mapping / color-space conversion
@@ -1012,38 +1015,17 @@ function makeFlareSprite() {
     return tex;
 }
 
-/* city building windows — dark facade with randomly lit offices */
-function windowsTexture(rng) {
-    const c = document.createElement('canvas');
-    c.width = 64; c.height = 128;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#060b16';
-    ctx.fillRect(0, 0, 64, 128);
-    for (let y = 6; y < 122; y += 8) {
-        for (let x = 4; x < 58; x += 8) {
-            if (rng() < 0.28) {
-                ctx.fillStyle = rng() < 0.72 ? 'rgba(255,190,110,0.9)' : 'rgba(160,210,255,0.8)';
-                ctx.fillRect(x, y, 4, 5);
-            }
-        }
-    }
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    return t;
-}
-
 function initEnvironment() {
     const p = SCENE_THEMES[sceneTheme];
     hemiLight = new THREE.HemisphereLight(p.hemiSky, p.hemiGround, p.hemiBase);
     scene.add(hemiLight);
     dirLight = new THREE.DirectionalLight(p.dir, p.dirIntensity);
-    dirLight.position.set(30, 42, 20);
+    dirLight.position.set(77, 42, -42);
     dirLight.castShadow = true;
     dirLight.shadow.mapSize.set(isMobile ? 1024 : 2048, isMobile ? 1024 : 2048);
     dirLight.shadow.camera.left = -85; dirLight.shadow.camera.right = 85;
     dirLight.shadow.camera.top = 85; dirLight.shadow.camera.bottom = -85;
-    dirLight.shadow.camera.near = 5; dirLight.shadow.camera.far = 170;
+    dirLight.shadow.camera.near = 5; dirLight.shadow.camera.far = 210;
     dirLight.shadow.bias = -0.0004;
     dirLight.shadow.normalBias = 0.03;
     scene.add(dirLight);
@@ -1066,34 +1048,49 @@ function initEnvironment() {
     flareLight.visible = false;
     scene.add(flareLight);
 
-    const ground = new THREE.Mesh(new THREE.CircleGeometry(150, 64), matGround);
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    scene.add(ground);
+    buildDesert(scene, mulberry32(7342), isMobile);
 
-    // gradient sky dome — horizon glow into deep navy (replaces flat background)
     const sky = new THREE.Mesh(
-        new THREE.SphereGeometry(300, 24, 14),
+        new THREE.SphereGeometry(350, 32, 20),
         new THREE.ShaderMaterial({
             side: THREE.BackSide, depthWrite: false, fog: false,
             uniforms: {
                 topColor: { value: new THREE.Color(SCENE_THEMES[sceneTheme].skyTop) },
                 horizonColor: { value: new THREE.Color(SCENE_THEMES[sceneTheme].skyHorizon) }
             },
-            vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-            fragmentShader: 'uniform vec3 topColor; uniform vec3 horizonColor; varying vec3 vDir; void main(){ gl_FragColor = vec4(mix(horizonColor, topColor, smoothstep(-0.05, 0.5, vDir.y)), 1.0); }'
+            vertexShader: 'varying vec3 vDir; void main(){ vDir = position - cameraPosition; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+            fragmentShader: `
+                uniform vec3 topColor, horizonColor;
+                varying vec3 vDir;
+                float hash(vec2 p) {
+                    vec3 q = fract(p.xyx * .1031);
+                    q += dot(q, q.yzx + 33.33);
+                    return fract((q.x + q.y) * q.z);
+                }
+                float cloud(vec2 p) {
+                    vec2 i = floor(p), f = fract(p);
+                    f = f*f*(3.-2.*f);
+                    return mix(mix(hash(i), hash(i+vec2(1,0)), f.x),
+                               mix(hash(i+vec2(0,1)), hash(i+1.), f.x), f.y);
+                }
+                void main() {
+                    vec3 d = normalize(vDir);
+                    float h = max(0., d.y);
+                    vec3 sky = mix(horizonColor, topColor, 1.-exp(-6.*h));
+                    vec2 p = d.xz * vec2(1.6, 3.4)/(h+.08);
+                    float wisps = cloud(p)*.55 + cloud(p*2.4)*.30 + cloud(p*5.7)*.15;
+                    sky = mix(sky, horizonColor, smoothstep(.52,.83,wisps)*.46*smoothstep(.04,.22,h));
+                    float sun = max(0., dot(d, normalize(vec3(77.,42.,-42.))));
+                    sky += horizonColor * (.45*pow(sun,12.) + .8*pow(sun,160.));
+                    gl_FragColor = vec4(sky,1.);
+                    #include <tonemapping_fragment>
+                    #include <colorspace_fragment>
+                }
+            `
         })
     );
     scene.add(sky);
     skyMat = sky.material;
-
-    grid = new THREE.GridHelper(300, 60,
-        sceneTheme === 'light' ? 0x7d99bd : 0x24457e,
-        sceneTheme === 'light' ? 0x5f7ea6 : 0x10203c);
-    grid.material.transparent = true;
-    grid.material.opacity = sceneTheme === 'light' ? 0.22 : 0.3;
-    grid.position.y = 0.02;
-    scene.add(grid);
 
     const starGeo = new THREE.BufferGeometry();
     const sp = new Float32Array(QUALITY.stars * 3);
@@ -1115,40 +1112,6 @@ function initEnvironment() {
     stars.visible = SCENE_THEMES[sceneTheme].stars;
     starPoints = stars;
     scene.add(stars);
-
-    // distant plant silhouettes
-    const silMat = new THREE.MeshBasicMaterial({ color: 0x0a1428 });
-    [
-        [-72, 9, -42, 15, 18, 13], [-66, 7, 12, 11, 14, 17],
-        [42, 6, -74, 21, 12, 15], [56, 8, -22, 13, 16, 19],
-        [32, 5, 58, 19, 10, 11], [-20, 8, -84, 17, 16, 15]
-    ].forEach(([x, y, z, w, h, d]) => {
-        const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), silMat);
-        box.position.set(x, y, z);
-        scene.add(box);
-    });
-
-    // background city skyline — towers with lit windows through the night fog
-    const bldTex = windowsTexture(mulberry32(2024));
-    bldTex.repeat.set(2, 4);
-    const bldMat = new THREE.MeshStandardMaterial({
-        map: bldTex, emissive: 0xffffff, emissiveMap: bldTex, emissiveIntensity: 0.6,
-        roughness: 0.9, metalness: 0.1, envMapIntensity: 0.2
-    });
-    // [x, z, width, height, depth] — ringed around the plant, beyond the fence
-    const blds = [
-        [-62, -68, 12, 30, 12], [-80, -36, 10, 22, 10], [-52, -84, 14, 18, 14],
-        [-18, -92, 12, 36, 12], [14, -88, 16, 24, 16], [44, -78, 12, 20, 12],
-        [70, -54, 10, 27, 10], [86, -16, 14, 17, 14], [78, 26, 12, 23, 12],
-        [52, 62, 16, 15, 16], [16, 82, 12, 25, 12], [-18, 86, 14, 17, 14],
-        [-48, 74, 10, 21, 10], [-74, 46, 12, 15, 12]
-    ];
-    blds.forEach(([x, z, w, h, d]) => {
-        const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bldMat);
-        b.position.set(x, h / 2, z);
-        scene.add(b);
-    });
-
 
     // heat haze — ground shimmer near the bund fires
     heatHaze = new THREE.ShaderMaterial({
@@ -1888,6 +1851,45 @@ function buildGauge(parent, x, y, z, scale, tagText) {
                +-- C-102 ring on TK-002 shell   (4.1 L/min/m2, adjacent)
    Concentrate is inducted into the ring main at the foam maker.
    ========================================================================== */
+// Visual staging in scene coordinates. The lateral dogleg clears the IR poles.
+const monitorSites = TANKS.map(tank => ({
+    x: tank.x + 7, z: tank.z + TANK.DIKE / 2 + 20
+}));
+
+const foamTankSite = { x: -43.5, z: monitorSites[0].z, r: 1, shell: 3.3, y: 2.05 };
+
+function buildMonitorFeed(tank, site, mainY, mainZ, id) {
+    const branch = new THREE.Group();
+    branch.name = 'FD-' + id + ' feed';
+    scene.add(branch);
+    const turn = mainZ + 3.5;
+    const bend = 0.6;
+    const path = new THREE.CurvePath();
+    const at = (x, z) => V3(x, mainY, z);
+    const line = (a, b) => path.add(new THREE.LineCurve3(a, b));
+    const elbow = (a, b, c) => path.add(new THREE.QuadraticBezierCurve3(a, b, c));
+    const a = at(tank.x, turn - bend), b = at(tank.x + bend, turn);
+    const c = at(site.x - bend, turn), d = at(site.x, turn + bend);
+    line(at(tank.x, mainZ), a);
+    elbow(a, at(tank.x, turn), b);
+    line(b, c);
+    elbow(c, at(site.x, turn), d);
+    line(d, at(site.x, site.z));
+    addMesh(new THREE.TubeGeometry(path, 120, 0.17, 12, false), matFireWater, 0, 0, 0, branch);
+    const flange = new THREE.CylinderGeometry(0.26, 0.26, 0.12, 16);
+    flange.rotateX(Math.PI / 2);
+    for (const z of [turn + 1, site.z - 0.55]) addMesh(flange, matFireRed, site.x, mainY, z, branch);
+    const shoe = new THREE.BoxGeometry(0.58, 0.16, 0.58);
+    const stem = new THREE.BoxGeometry(0.16, mainY - 0.31, 0.16);
+    function support(x, z) {
+        addMesh(shoe, hazardMat, x, 0.08, z, branch);
+        addMesh(stem, matStructure, x, 0.16 + (mainY - 0.31) / 2, z, branch);
+    }
+    support(tank.x + 1.6, turn);
+    support(site.x - 1.6, turn);
+    for (const z of [turn + 2, turn + 7, site.z - 2]) support(site.x, z);
+}
+
 function buildFoamNetwork() {
     const R = TANK.R, H = TANK.H;
     const mainY = 1.05, mainZ = -18.5, mainX0 = -54, mainX1 = 6;
@@ -1915,8 +1917,9 @@ function buildFoamNetwork() {
     matConcentrate = new THREE.MeshStandardMaterial({
         color: 0xd42d20, roughness: 0.5, metalness: 0.35, envMapIntensity: 0.6
     });
-    const FT = { x: -43.5, z: -15.5, r: 1.0, shell: 3.3, y: 2.05 };
+    const FT = foamTankSite;
     const ftTank = new THREE.Group();
+    ftTank.name = 'AFFF tank';
     ftTank.position.set(FT.x, FT.y, FT.z);
     scene.add(ftTank);
 
@@ -1953,6 +1956,9 @@ function buildFoamNetwork() {
         const foot = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 1.05), matDark);
         foot.position.set(x, -1.03, 0);
         ftTank.add(foot);
+        const baseHeight = FT.y + foot.position.y - 0.06;
+        addMesh(new THREE.BoxGeometry(1.08, baseHeight, 1.24), matStructure,
+            FT.x + x, baseHeight / 2, FT.z);
     });
     const saddleGeo = new THREE.BoxGeometry(1.05, 0.14, 0.9);
     [-0.85, 0.85].forEach(x => {
@@ -2010,7 +2016,7 @@ function buildFoamNetwork() {
     maker.add(mkTag);
     /* The tank outlet follows a supported, continuous run into the foam
        maker's vertical induction port rather than stopping beside it. */
-    const outletX = FT.x + FT.shell / 2 + FT.r * 0.62;
+    const outletX = FT.x + FT.shell / 2 + FT.r - 0.04;
     const outlet = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.42, 12), matPipe);
     outlet.rotation.z = Math.PI / 2;
     outlet.position.set(outletX + 0.21, FT.y, FT.z);
@@ -2020,26 +2026,35 @@ function buildFoamNetwork() {
     outletFlange.rotation.z = Math.PI / 2;
     outletFlange.position.set(outletX + 0.43, FT.y, FT.z);
     scene.add(outletFlange);
-    const drawPath = new THREE.CatmullRomCurve3([
-        V3(outletX + 0.48, FT.y, FT.z),
-        V3(-39.9, FT.y, FT.z),
-        V3(-39.55, FT.y, -15.85),
-        V3(-39.55, FT.y, -17.95),
-        V3(-39.2, FT.y, -18.3),
-        V3(-38.65, FT.y, -18.3),
-        V3(-38.16, mainY + 0.7, mainZ)
-    ]);
-    const draw = new THREE.Mesh(new THREE.TubeGeometry(drawPath, 48, 0.085, 10, false), matConcentrate);
-    draw.castShadow = true;
-    scene.add(draw);
-    [-39.55, -38.9].forEach(x => {
-        const pipeSupport = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.68, 0.12), matStructure);
-        pipeSupport.position.set(x, FT.y - 0.22, -17.95);
-        scene.add(pipeSupport);
-        const pipeShoe = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.08, 0.42), matDark);
-        pipeShoe.position.set(x, FT.y - 0.58, -17.95);
-        scene.add(pipeShoe);
-    });
+    // Keep the concentrate line above the signal conduit and terminate on
+    // the maker's vertical port. Straight runs meet tangent rounded elbows.
+    const drawPath = new THREE.CurvePath();
+    const feedX = maker.position.x;
+    const bend = 0.45;
+    const start = V3(outletX + 0.48, FT.y, FT.z);
+    const a = V3(feedX - bend, FT.y, FT.z);
+    const b = V3(feedX, FT.y, FT.z - bend);
+    const c = V3(feedX, FT.y, mainZ + 0.25);
+    const end = V3(feedX, mainY + 0.94, mainZ);
+    drawPath.add(new THREE.LineCurve3(start, a));
+    drawPath.add(new THREE.QuadraticBezierCurve3(a, V3(feedX, FT.y, FT.z), b));
+    drawPath.add(new THREE.LineCurve3(b, c));
+    drawPath.add(new THREE.QuadraticBezierCurve3(c, V3(feedX, FT.y, mainZ), end));
+    const draw = addMesh(new THREE.TubeGeometry(drawPath, 150, 0.085, 10, false),
+        matConcentrate, 0, 0, 0);
+    draw.name = 'AFFF supply';
+    const flange = new THREE.CylinderGeometry(0.15, 0.15, 0.12, 14);
+    flange.rotateX(Math.PI / 2);
+    for (const z of [FT.z - 1.25, mainZ + 0.85]) {
+        addMesh(flange, matConcentrate, feedX, FT.y, z);
+    }
+    const supportHeight = FT.y - 0.18;
+    for (let i = 0; i < 4; i++) {
+        const z = THREE.MathUtils.lerp(FT.z - 1.8, mainZ + 1.7, i / 3);
+        addMesh(new THREE.BoxGeometry(0.54, 0.12, 0.5), matDark, feedX, 0.06, z);
+        addMesh(new THREE.BoxGeometry(0.13, supportHeight, 0.13), matStructure,
+            feedX, 0.12 + supportHeight / 2, z);
+    }
 
     /* ring main tee down to each tank + foam system valve */
     TANKS.forEach((tk, i) => {
@@ -2077,10 +2092,8 @@ function buildFoamNetwork() {
         vGrp.add(vTag);
         processValves.push({ id: `V-10${i + 1}`, group: vGrp, indicator: indMat, actuator: act, wheel });
 
-        /* F-10x-DK — dike foam branch continuing to the bund header */
-        const bGeo = new THREE.CylinderGeometry(0.17, 0.17, mainZ + 1.1 - teeZ + 1.4, 12);
-        bGeo.rotateX(Math.PI / 2);
-        addMesh(bGeo, matFireWater, x, mainY, (mainZ + teeZ + 1.4) / 2);
+        // Continue through the existing valve to the remote monitor.
+        buildMonitorFeed(tk, monitorSites[i], mainY, mainZ, 101 + i);
 
         /* F-10x-FC — foam chamber riser up the shell, isolation valve CLOSED */
         const ang = Math.PI * 0.75;
@@ -2846,6 +2859,11 @@ const SIGNAL_TRAVEL_START = 0.215;
 const SIGNAL_TRAVEL_END = 0.335;
 const SIGNAL_APPROACH_START = 0.19;
 const SIGNAL_TRACK_END = 0.325;
+const [fd101, fd102] = monitorSites;
+function siteShot(progress, site, eye, aim, fov) {
+    const local = ([x, y, z]) => [site.x + x, y, site.z + z];
+    return { progress, pos: local(eye), look: local(aim), fov };
+}
 const SHOT_DEFS = [
     { progress: 0.0, pos: [-16, 24, 12], look: [-26, 4, -27], fov: 50 },
     { progress: 0.045, pos: [-24, 13, -12], look: [-29, 3, -34], fov: 43 },
@@ -2866,27 +2884,25 @@ const SHOT_DEFS = [
     { progress: 0.305, signalPath: 0.70, fov: 33 },
     { progress: 0.32, signalPath: 0.86, fov: 33 },
     { progress: 0.335, signalPath: 0.98, fov: 34 },
-    /* Hold on V-102 beside the panel as it turns, then sweep once to V-101. */
+    /* Follow V-102's outlet to the standby monitor, then cross to V-101. */
     { progress: 0.35, pos: [-10, 7, -10], look: [-6, 1.7, -17.4], fov: 31 },
-    { progress: 0.36, pos: [-11, 7, -10], look: [-6, 1.7, -17.4], fov: 31 },
-    { progress: 0.37, pos: [-12, 7, -10], look: [-6.5, 1.7, -17.4], fov: 31 },
-    { progress: 0.375, pos: [-15, 8, -10], look: [-13, 1.7, -17.4], fov: 33 },
-    { progress: 0.385, pos: [-24, 9, -10], look: [-29, 1.7, -17.4], fov: 33 },
-    { progress: 0.40, pos: [-34, 8, -10], look: [-36, 1.7, -17.4], fov: 32 },
-    { progress: 0.415, pos: [-38, 9, -13], look: [-36, 2, -20], fov: 35 },
-    { progress: 0.425, pos: [-34, 12, -15], look: [-36, 3, -24], fov: 39 },
-    { progress: 0.43, pos: [-29, 13, -12], look: [-38, 2, -27], fov: 44 },
-
-    /* Drone-style pass above the dispenser, moving left-to-right over the throw. */
-    { progress: 0.435, pos: [-27, 14, -9], look: [-38, 2, -30], fov: 48 },
-    { progress: 0.455, pos: [-25, 14, -9], look: [-38, 2, -30], fov: 48 },
-    { progress: 0.475, pos: [-23, 14, -9], look: [-38, 2, -30], fov: 48 },
-    { progress: 0.495, pos: [-21, 14, -9], look: [-38, 2, -30], fov: 48 },
-    { progress: 0.515, pos: [-19, 14, -9], look: [-38, 2, -30], fov: 48 },
+    { progress: 0.36, pos: [-10, 8, -6], look: [-4, 1.5, -15], fov: 39 },
+    siteShot(0.375, fd102, [-9, 7, 6], [1, 2, 0], 39),
+    siteShot(0.385, fd102, [-14, 9, 10], [1, 2, -2], 45),
+    { progress: 0.4, pos: [-22, 13, 6], look: [-21, 1.5, -14], fov: 52 },
+    { progress: 0.415, pos: [-30, 10, -6], look: [-36, 1.7, -17.4], fov: 37 },
+    { progress: 0.425, pos: [-26, 9, -4], look: [-30, 1.5, -14], fov: 42 },
+    /* Travel along the active feed, reveal FD-101 and follow its arc into the bund. */
+    siteShot(0.44, fd101, [8, 7, 4], [0, 1.8, -5], 44),
+    siteShot(0.455, fd101, [6, 5, 7], [-0.65, 2.3, 0], 38),
+    siteShot(0.47, fd101, [6, 6, 10], [-2, 3, -2], 45),
+    siteShot(0.49, fd101, [8, 11, 17], [-4, 3, -10], 53),
+    siteShot(0.505, fd101, [11, 14, 14], [-4, 3, -13], 49),
+    siteShot(0.52, fd101, [10, 15, -8], [2, 3, -29], 44),
     { progress: 0.535, pos: [-39, 19, -16], look: [-36, 9, -34], fov: 42 },
     { progress: 0.55, pos: [-24, 20, -18], look: [-20, 9, -34], fov: 43 },
-    { progress: 0.58, pos: [-8, 18, -20], look: [-6, 9, -34], fov: 42 },
-    { progress: 0.58, pos: [-8, 18, -20], look: [-6, 9, -34], fov: 42 },
+    { progress: 0.575, pos: [-11, 17, -16], look: [-6, 8, -34], fov: 45 },
+    { progress: 0.596, pos: [-5, 14, -14], look: [-6, 6, -34], fov: 44 },
 
     /* Track the falling pressure on the gauge while continuing the orbit. */
     { progress: 0.62, pos: [-18, 12, -11], look: [-22, 3, -18.5], fov: 37 },
@@ -2901,11 +2917,13 @@ const SHOT_DEFS = [
     { progress: 0.815, pos: [-62.2, 6.8, -5.5], look: [-55.4, 1.7, -8.7], fov: 38 },
     { progress: 0.825, pos: [-61.5, 7.2, -5.3], look: [-55.0, 1.9, -9.0], fov: 40 },
 
-    /* Ease out from the pump skid and arc back to the ring gauge. */
-    { progress: 0.832, pos: [-57, 8.2, -4.1], look: [-51.5, 2.6, -10.4], fov: 42 },
-    { progress: 0.84, pos: [-51.5, 10, -4.4], look: [-42.5, 4.0, -14.2], fov: 41 },
-    { progress: 0.848, pos: [-44, 11.2, -6.7], look: [-33, 4.2, -17.2], fov: 39 },
-    { progress: 0.856, pos: [-36, 10, -9.2], look: [-25, 3.8, -18.5], fov: 36 },
+    /* Pull back from the pump skid, pass the concentrate tank and follow
+       the extended line to the foam maker before returning to the gauge. */
+    { progress: 0.832, pos: [-57, 9, 1], look: [-53, 2, -10], fov: 44 },
+    siteShot(0.841, foamTankSite, [-4, 7, 10], [0, 2, 0], 41),
+    siteShot(0.848, foamTankSite, [4, 7, 10], [1, 2, -1], 42),
+    { progress: 0.856, pos: [-34, 11, 1], look: [-38, 2, -13], fov: 45 },
+    { progress: 0.861, pos: [-32, 10, -5], look: [-30, 2, -18.5], fov: 40 },
     { progress: 0.866, pos: [-30, 8, -9], look: [-22, 3, -18.5], fov: 34 },
     /* Hold on the ring pressure gauge while the pressure recovers. */
     { progress: 0.88, pos: [-27, 7, -8], look: [-22, 3, -18.5], fov: 33 },
@@ -3217,16 +3235,14 @@ function buildSprays() {
     coolingRings.forEach(cr => {
         const tk = cr.tank;
         const points = buildParticles({
-            count: Math.round(QUALITY.jet * 0.55), area: 0.01, heightSpread: 0.01,
-            sizeMin: 5, sizeMax: 9, vert: RING_VERT, frag: RING_FRAG,
+            count: QUALITY.jet * 12, area: 0.01, heightSpread: 0.01,
+            sizeMin: 1.25, sizeMax: 2.7, vert: RING_VERT, frag: RING_FRAG,
             blending: THREE.NormalBlending
         });
         const u = points.material.uniforms;
-        u.uSpeed = { value: 0.30 };
-        u.uRise = { value: 0.15 };
         u.uRadius = { value: R - 0.55 };
-        u.uGrav = { value: -4.2 };
-        u.uColor = { value: new THREE.Color(0xbfd8ff) };
+        u.uHeight = { value: EAVE + 0.54 - 0.25 };
+        u.uNozzles = { value: cr.nozzles.length };
         points.position.set(tk.x, EAVE + 0.54, tk.z);
         points.visible = false;
         scene.add(points);
@@ -3249,28 +3265,23 @@ function buildSprays() {
 }
 
 /* ==========================================================================
-   FOAM DISPENSER — red monitor post standing just OUTSIDE the containment
-   wall, its barrel angled up over the crest. The F-10x-DK branch stops at
-   the wall face, so the discharge is THROWN over the 1.25 m dike wall as a
-   visible ballistic arc (FOAM_JET_*) and lands in the bund annulus beside
-   the shell — foam visibly entering the dike from above the wall.
+   Remote foam monitors. Use the same coordinates as the supply branches.
    ========================================================================== */
 function buildFoamDispensers() {
-    const half = TANK.DIKE / 2;
     TANKS.forEach((tk, i) => {
-        const wallZ = tk.z + half;                       // south wall centreline
-        const postZ = wallZ + 0.55;                      // just outside the wall face
+        const { x: postX, z: postZ } = monitorSites[i];
         const g = new THREE.Group();
-        g.position.set(tk.x, 0, postZ);
+        g.name = 'FD-' + (101 + i);
+        g.position.set(postX, 0, postZ);
         scene.add(g);
 
-        // base plate + hazard plinth (shifted out so it sits flush against the wall face)
+        // Center the plinth on the post.
         const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.58, 0.3, 12), hazardMat);
-        plinth.position.set(0, 0.15, 0.25);
+        plinth.position.set(0, 0.15, 0);
         g.add(plinth);
-        addAO(tk.x, postZ, 2.6, 2.6, 0.5);
+        addAO(postX, postZ, 2.6, 2.6, 0.5);
 
-        // red riser up the outside of the wall — the branch tee lands on it
+        // Riser meets the feed at the main elevation.
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 2.2, 12), matFireRed);
         post.position.y = 1.25;
         post.castShadow = true;
@@ -3280,11 +3291,10 @@ function buildFoamDispensers() {
         tee.position.y = 1.05;                            // branch runs in at mainY
         g.add(tee);
 
-        // Aim the monitor just inside the wall for a short, contained discharge.
-        const targetX = tk.burning ? FIRE_POS.x : tk.x;
-        const targetZ = tk.burning ? FIRE_POS.z : tk.z;
-        const yaw = Math.atan2(targetX - tk.x, postZ - targetZ);
-        const nozzlePitch = 0.20;
+        // Aim along the open side of the tank rather than through the shell.
+        const target = V3(tk.burning ? FIRE_POS.x : tk.x + 9.5, 0.3, tk.z);
+        const yaw = Math.atan2(target.x - postX, postZ - target.z);
+        const nozzlePitch = 0.49;
         const dir = V3(
             Math.sin(yaw) * Math.cos(nozzlePitch),
             Math.sin(nozzlePitch),
@@ -3308,22 +3318,25 @@ function buildFoamDispensers() {
         g.add(wheel);
 
         const tag = makeLabel(`FD-10${i + 1}`, '#ff6a5a');
-        tag.position.set(0, 3.4, 0);
+        tag.scale.set(2.5, 0.625, 1);
+        tag.position.set(0, 3.55, 0);
         g.add(tag);
 
-        /* the throw itself — born at the muzzle, yawed 180 deg so local +Z
-           (the jet's forward axis) points INTO the dike */
+        // Start exactly at the nozzle lip and match its tangent at launch.
         const jet = buildParticles({
-            count: Math.round(QUALITY.jet * 0.6), area: 0.01, heightSpread: 0.01,
+            count: Math.round(QUALITY.jet * 2.2), area: 0.01, heightSpread: 0.01,
             sizeMin: 4, sizeMax: 8, vert: FOAM_JET_VERT, frag: FOAM_JET_FRAG,
             blending: THREE.NormalBlending
         });
-        jet.position.copy(top).addScaledVector(dir, 1.15);
+        jet.position.copy(muzzle.position);
+        const origin = jet.position.clone().add(g.position);
+        const reach = Math.hypot(target.x - origin.x, target.z - origin.z);
+        jet.material.uniforms.uArc = { value: V3(reach, reach * Math.tan(nozzlePitch), origin.y - target.y) };
         jet.rotation.y = Math.PI - yaw;
         jet.visible = false;
         g.add(jet);
 
-        dispensers.push({ tank: tk, jet });
+        dispensers.push({ tank: tk, jet, target });
     });
 }
 
@@ -3549,7 +3562,7 @@ function updateScene(t) {
         u.uIntensity.value = amt * (0.45 + 0.55 * state.bundFill);
         tk.foamPoints.visible = amt > 0.01;
     });
-    /* foam dispensers — a short low-flow pour beside the monitor */
+    /* foam dispensers — only the incident-side monitor discharges */
     dispensers.forEach(d => {
         const amt = d.tank.burning ? state.dikeFoam : 0;
         const u = d.jet.material.uniforms;
@@ -3694,9 +3707,21 @@ function updateCamera(t, dt) {
         camera.position.y += (Math.sin(t * 23.41) * 0.5 + Math.cos(t * 17.83) * 0.5) * s;
         camera.position.z += (Math.sin(t * 41.91) * 0.5 + Math.cos(t * 29.29) * 0.5) * s;
     }
-    if (Math.abs(camera.fov - smoothFov) > 0.02) {
-        camera.fov = smoothFov;
-        camera.updateProjectionMatrix();
+    // Widen the portrait lens and frame the action above the active overlay.
+    // The rig, camera positions and timing stay identical on all screens.
+    const portrait = THREE.MathUtils.clamp((1 - camera.aspect) * 2, 0, 1);
+    const overview = 1 - THREE.MathUtils.smoothstep(Math.min(state.p, 1 - state.p), 0, 0.065);
+    const scale = 1 + portrait * (0.58 + overview * 0.72);
+    const fovY = scale === 1 ? smoothFov : 2 * Math.atan(Math.tan(smoothFov * Math.PI / 360) * scale) * 180 / Math.PI;
+    if (portrait) {
+        camera.fov = fovY;
+        // Shift the wide establishing shot towards the midpoint of the tanks.
+        const pan = 0.15 * overview * portrait;
+        const lift = (0.105 + 0.08 * overview) * portrait;
+        camera.setViewOffset(camera.aspect, 1, pan * camera.aspect, lift, camera.aspect, 1);
+    } else if (camera.view?.enabled || Math.abs(camera.fov - fovY) > 0.02) {
+        camera.fov = fovY;
+        camera.clearViewOffset();
     }
 }
 
@@ -3776,15 +3801,17 @@ function onResize() {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
         if (!storyRoot.hasAttribute('data-scene')) return;
-        camera.aspect = window.innerWidth / window.innerHeight;
+        const { clientWidth: width, clientHeight: height } = renderer.domElement;
+        camera.aspect = width / height;
         camera.updateProjectionMatrix();
-        renderer.setSize(window.innerWidth, window.innerHeight);
-        if (composer) composer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setSize(width, height, false);
+        if (composer) composer.setSize(width, height);
         measureChapters();
         buildCameraRig();
     }, 120);
 }
 function onPointerMove(e) {
+    if (e.pointerType === 'touch') return;
     state.pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
     state.pointer.y = (e.clientY / window.innerHeight) * 2 - 1;
 }
@@ -3879,10 +3906,6 @@ function applySceneTheme(theme) {
         skyMat.uniforms.horizonColor.value.copy(_skyHorBase);
     }
     if (starPoints) starPoints.visible = p.stars;
-    if (grid) {
-        grid.material.color.setHex(theme === 'light' ? 0x7d99bd : 0x24457e);
-        grid.material.opacity = theme === 'light' ? 0.22 : 0.3;
-    }
     if (renderer) renderer.toneMappingExposure = p.exposure;
     // RoomEnvironment drives the PBR ambient term — three r160 has no
     // Scene.environmentIntensity, so dial each material's contribution with

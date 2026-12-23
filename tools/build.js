@@ -45,7 +45,7 @@ await write('index.html', `<!doctype html><html lang="${defaultLanguage}"><meta 
 
 await cp(join(project, 'site', 'assets'), join(dist, 'assets'), { recursive: true });
 await Promise.all([
-    ...['styles.css', 'theme.js', 'script.js', 'scene3d.js'].map((name) => cp(join(project, name), join(dist, name))),
+    ...['styles.css', 'theme.js', 'script.js', 'scene3d.js', 'desert.js'].map((name) => cp(join(project, name), join(dist, name))),
     copyFromDependencies('three/build/three.module.js', 'vendor/three/build/three.module.js'),
     copyFromDependencies('three/LICENSE', 'vendor/three/LICENSE'),
     ...['postprocessing', 'shaders', 'environments'].map((folder) =>

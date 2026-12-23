@@ -25,9 +25,9 @@ const deluge = document.querySelector('#deluge');
 if (deluge) loadDeluge(deluge);
 
 function loadDeluge(root) {
-    const display = matchMedia('(min-width: 1024px) and (min-height: 560px) and (prefers-reduced-motion: no-preference)');
+    const display = matchMedia('(prefers-reduced-motion: no-preference)');
     const connection = navigator.connection;
-    const limitedConnection = () => connection?.saveData || ['slow-2g', '2g', '3g'].includes(connection?.effectiveType);
+    const limitedConnection = () => connection?.saveData;
     const hero = root.querySelector('.hero');
     const beats = [...root.querySelectorAll('[data-story-beat]')];
     const panels = beats.map((beat) => beat.querySelector('[data-story-panel]'));
@@ -105,8 +105,7 @@ function loadDeluge(root) {
                 probe.getExtension('WEBGL_lose_context')?.loseContext();
                 ({ startScene } = await import('./scene3d.js'));
             }
-            // Keep the static cards in place if someone has already started reading them.
-            if (!display.matches || limitedConnection() || !inView || hero.getBoundingClientRect().bottom < innerHeight * .22) return;
+            if (!display.matches || limitedConnection() || !inView) return;
             root.dataset.scene = 'loading';
             startScene();
             if (root.dataset.scene === 'loading' && root.dataset.initialised) ready();
