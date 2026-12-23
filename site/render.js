@@ -29,7 +29,7 @@ export function buildPage(key, lang, config) {
     const t = labels[lang];
     const fr = lang === 'fr';
     const tx = (french, english) => fr ? french : english;
-    const url = (id) => href(id, lang);
+    const url = (id, locale = lang) => config.basePath + href(id, locale);
     const contact = (topic) => url('contact') + (topic ? '?need=' + encodeURIComponent(topic) : '');
     const service = services.find((item) => item.id === key);
     const booking = config.booking ? button(config.booking, t.booking, true) : '';
@@ -318,19 +318,19 @@ export function document(key, lang, config) {
     const t = labels[lang];
     const page = buildPage(key, lang, config);
     const other = lang === 'fr' ? 'en' : 'fr';
-    const url = (id) => href(id, lang);
+    const url = (id, locale = lang) => config.basePath + href(id, locale);
     const navLink = (id, text = t[id], className = '') => `<a${className ? ` class="${className}"` : ''}${key === id ? ' aria-current="page"' : ''} href="${url(id)}">${e(text)}</a>`;
-    const brand = `<a class="brand" href="${url('home')}"><img class="logo-on-dark" src="/assets/safyron-logo.webp" alt="SAFYRON ENGINEERING" width="320" height="113"><img class="logo-on-light" src="/assets/safyron-logo-light.webp" alt="SAFYRON ENGINEERING" width="320" height="110"></a>`;
+    const brand = `<a class="brand" href="${url('home')}"><img class="logo-on-dark" src="${config.basePath}/assets/safyron-logo.webp" alt="SAFYRON ENGINEERING" width="320" height="113"><img class="logo-on-light" src="${config.basePath}/assets/safyron-logo-light.webp" alt="SAFYRON ENGINEERING" width="320" height="110"></a>`;
     const current = config.origin + url(key);
     const [title, description] = page.meta;
     const canonical = config.origin ? `<link rel="canonical" href="${e(current)}"><meta property="og:url" content="${e(current)}">
-    <meta property="og:image" content="${e(config.origin)}/assets/deluge-poster.webp">` : '';
-    const alternates = ['fr', 'en'].map((locale) => `<link rel="alternate" hreflang="${locale}" href="${e(config.origin + href(key, locale))}">`).join('');
+    <meta property="og:image" content="${e(config.origin + config.basePath)}/assets/deluge-poster.webp">` : '';
+    const alternates = ['fr', 'en'].map((locale) => `<link rel="alternate" hreflang="${locale}" href="${e(config.origin + url(key, locale))}">`).join('');
     const schema = { '@context': 'https://schema.org', '@type': 'Organization', name: 'SAFYRON ENGINEERING',
-        ...(config.origin && { url: config.origin, logo: config.origin + '/assets/safyron-logo.webp' }),
+        ...(config.origin && { url: config.origin + config.basePath, logo: config.origin + config.basePath + '/assets/safyron-logo.webp' }),
         ...(config.email && { email: config.email }), ...(config.phone && { telephone: config.phone }),
         ...(config.linkedin && { sameAs: [config.linkedin] }) };
-    const sceneImports = JSON.stringify({ imports: { three: '/vendor/three/build/three.module.js', 'three/addons/': '/vendor/three/examples/jsm/' } });
+    const sceneImports = JSON.stringify({ imports: { three: config.basePath + '/vendor/three/build/three.module.js', 'three/addons/': config.basePath + '/vendor/three/examples/jsm/' } });
     return `<!doctype html>
 <html lang="${lang}">
 <head>
@@ -340,12 +340,12 @@ export function document(key, lang, config) {
     ${page.noindex ? '<meta name="robots" content="noindex, follow">' : ''}
     <meta property="og:type" content="website"><meta property="og:title" content="${e(title)}"><meta property="og:description" content="${e(description || page.title)}">
     ${canonical}${alternates}
-    <link rel="icon" href="/assets/favicon.png?v=2" type="image/png" sizes="64x64">
-    <script src="/theme.js"></script>
-    <link rel="stylesheet" href="/styles.css">
+    <link rel="icon" href="${config.basePath}/assets/favicon.png?v=2" type="image/png" sizes="64x64">
+    <script src="${config.basePath}/theme.js"></script>
+    <link rel="stylesheet" href="${config.basePath}/styles.css">
     <script type="application/ld+json">${JSON.stringify(schema).replaceAll('<', '\\u003c')}</script>
     ${key === 'home' ? `<script type="importmap">${sceneImports}</script>` : ''}
-    <script type="module" src="/script.js"></script>
+    <script type="module" src="${config.basePath}/script.js"></script>
 </head>
 <body class="${key === 'home' ? 'homepage' : 'inner'}">
     <a class="skip-link" href="#main">${e(t.skip)}</a>
@@ -357,7 +357,7 @@ export function document(key, lang, config) {
                 ${['industries', 'tools', 'resources', 'about'].map((id) => navLink(id)).join('')}
             </nav>
             <div class="header-actions">
-                <a class="locale" href="${href(key, other)}" lang="${other}" hreflang="${other}" aria-label="${other === 'fr' ? 'Lire en français' : 'Read in English'}">${other.toUpperCase()}</a>
+                <a class="locale" href="${url(key, other)}" lang="${other}" hreflang="${other}" aria-label="${other === 'fr' ? 'Lire en français' : 'Read in English'}">${other.toUpperCase()}</a>
                 ${navLink('contact', t.contact, 'button nav-contact')}
                 <button class="theme-toggle" type="button" data-theme-toggle
                     data-light-label="${lang === 'fr' ? 'Passer en mode clair' : 'Switch to light mode'}"

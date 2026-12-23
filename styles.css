@@ -1,12 +1,12 @@
 @font-face {
     font-family: Oxanium;
-    src: url("/assets/oxanium.woff2") format("woff2");
+    src: url("./assets/oxanium.woff2") format("woff2");
     font-weight: 400 800;
     font-display: swap;
 }
 @font-face {
     font-family: Manrope;
-    src: url("/assets/manrope.woff2") format("woff2");
+    src: url("./assets/manrope.woff2") format("woff2");
     font-weight: 400 800;
     font-display: swap;
 }
@@ -29,7 +29,7 @@
     --shadow: #0003;
     --hero-scrim: linear-gradient(90deg, #050b16fa, #050b16dd 34%, #050b1655 64%, #050b1600);
     --hero-fade-start: #050b1600;
-    --hero-poster: url("/assets/deluge-poster.webp");
+    --hero-poster: url("./assets/deluge-poster.webp");
     --hero-ink: #dce7f2;
     --page-glow: #182d46;
     --story-edge: #648aaa;
@@ -56,7 +56,7 @@
     --shadow: #1138582a;
     --hero-scrim: linear-gradient(90deg, #fffffffa, #fffffff0 33%, #ffffffaa 57%, #ffffff00 83%);
     --hero-fade-start: #ffffff00;
-    --hero-poster: url("/assets/deluge-poster-light.webp");
+    --hero-poster: url("./assets/deluge-poster-light.webp");
     --hero-ink: #304960;
     --story-edge: #d96932;
     --story-background: linear-gradient(145deg, #ffffff 44%, #f1f7fc 100%);

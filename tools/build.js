@@ -8,7 +8,10 @@ import { document, escape, href } from '../site/render.js';
 const project = fileURLToPath(new URL('../', import.meta.url));
 const dist = join(project, 'dist');
 const origin = process.env.SAFYRON_SITE_ORIGIN ? new URL(process.env.SAFYRON_SITE_ORIGIN).origin : '';
+const basePath = (process.env.SAFYRON_BASE_PATH || '').replace(/\/+$/, '');
+if (basePath && (!/^(\/[a-z\d._-]+)+$/i.test(basePath) || basePath.split('/').some((part) => part === '.' || part === '..'))) throw new Error('Invalid SAFYRON_BASE_PATH');
 const config = {
+    basePath,
     origin,
     form: process.env.SAFYRON_FORM_ENDPOINT || '',
     booking: process.env.SAFYRON_BOOKING_URL || '',
@@ -37,8 +40,8 @@ for (const lang of ['fr', 'en']) {
     }
 }
 await write('index.html', `<!doctype html><html lang="${defaultLanguage}"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="0; url=/${defaultLanguage}/">
-<title>SAFYRON ENGINEERING</title><p><a href="/fr/">Français</a> · <a href="/en/">English</a></p></html>`);
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="0; url=${basePath}/${defaultLanguage}/">
+<title>SAFYRON ENGINEERING</title><p><a href="${basePath}/fr/">Français</a> · <a href="${basePath}/en/">English</a></p></html>`);
 
 await cp(join(project, 'site', 'assets'), join(dist, 'assets'), { recursive: true });
 await Promise.all([
@@ -53,11 +56,11 @@ await Promise.all([
     ])
 ]);
 
-const robots = origin ? 'User-agent: *\nAllow: /\nSitemap: ' + origin + '/sitemap.xml\n' : 'User-agent: *\nDisallow: /\n';
+const robots = origin ? 'User-agent: *\nAllow: /\nSitemap: ' + origin + basePath + '/sitemap.xml\n' : 'User-agent: *\nDisallow: /\n';
 await write('robots.txt', robots);
 if (origin) {
     await write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
-        indexable.map((path) => '<url><loc>' + escape(origin + path) + '</loc></url>').join('') + '</urlset>\n');
+        indexable.map((path) => '<url><loc>' + escape(origin + basePath + path) + '</loc></url>').join('') + '</urlset>\n');
 } else {
     // Keep a prior production build from leaking its URLs into a local preview.
     await rm(join(dist, 'sitemap.xml'), { force: true });

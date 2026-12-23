@@ -103,7 +103,7 @@ function loadDeluge(root) {
                 const probe = document.createElement('canvas').getContext('webgl2');
                 if (!probe) { unavailable = true; return; }
                 probe.getExtension('WEBGL_lose_context')?.loseContext();
-                ({ startScene } = await import('/scene3d.js'));
+                ({ startScene } = await import('./scene3d.js'));
             }
             // Keep the static cards in place if someone has already started reading them.
             if (!display.matches || limitedConnection() || !inView || hero.getBoundingClientRect().bottom < innerHeight * .22) return;
