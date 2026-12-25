@@ -1,3 +1,4 @@
+import { build } from 'esbuild';
 import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,11 +46,13 @@ await write('index.html', `<!doctype html><html lang="${defaultLanguage}"><meta 
 
 await cp(join(project, 'site', 'assets'), join(dist, 'assets'), { recursive: true });
 await Promise.all([
-    ...['styles.css', 'theme.js', 'script.js', 'scene3d.js', 'desert.js'].map((name) => cp(join(project, name), join(dist, name))),
-    copyFromDependencies('three/build/three.module.js', 'vendor/three/build/three.module.js'),
+    ...['styles.css', 'theme.js', 'script.js'].map((name) => cp(join(project, name), join(dist, name))),
+    build({
+        entryPoints: [join(project, 'scene3d.js')],
+        outdir: dist, bundle: true, minify: true, format: 'esm', target: 'es2020'
+    }),
     copyFromDependencies('three/LICENSE', 'vendor/three/LICENSE'),
-    ...['postprocessing', 'shaders', 'environments'].map((folder) =>
-        copyFromDependencies('three/examples/jsm/' + folder, 'vendor/three/examples/jsm/' + folder)),
+
     ...['oxanium', 'manrope'].flatMap((font) => [
         copyFromDependencies('@fontsource-variable/' + font + '/files/' + font + '-latin-wght-normal.woff2', 'assets/' + font + '.woff2'),
         copyFromDependencies('@fontsource-variable/' + font + '/LICENSE', 'assets/' + font + '-LICENSE')

@@ -4,6 +4,7 @@
    pipeline, command center, tank-fire incident, deluge suppression, calm
    resolution. Fully procedural geometry — no external 3D assets.
    ========================================================================= */
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -877,14 +878,46 @@ function webglAvailable() {
     } catch (e) { return false; }
 }
 
+// Bloom tolerates a smaller blur buffer while text and geometry stay sharp.
+class SceneBloom extends UnrealBloomPass {
+    setSize(width, height) {
+        super.setSize(Math.ceil(width * 0.65), Math.ceil(height * 0.65));
+    }
+}
+
+const maxRatio = () => Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.5);
+let sampleTime = 0, sampleFrames = 0, fastWindows = 0;
+function adaptResolution(dt) {
+    // Ignore stalls and require sustained headroom before growing GPU buffers.
+    if (dt <= 0 || dt > 0.12) return;
+    sampleTime += dt;
+    sampleFrames++;
+    if (sampleTime < 2) return;
+    const fps = sampleFrames / sampleTime;
+    sampleTime = sampleFrames = 0;
+    fastWindows = fps > (isMobile ? 45 : 57) ? fastWindows + 1 : 0;
+    const current = renderer.getPixelRatio();
+    const ceiling = maxRatio();
+    const floor = Math.min(ceiling, isMobile ? 0.8 : 0.85);
+    let next = current;
+    if (fps < (isMobile ? 27 : 46)) next -= 0.15;
+    else if (fastWindows >= 4) next += 0.15;
+    next = clamp(next, floor, ceiling);
+    if (Math.abs(next - current) < 0.001) return;
+    fastWindows = 0;
+    renderer.setPixelRatio(next);
+    composer?.setPixelRatio(next);
+}
+
 function initRenderer() {
+    const usePost = !isMobile && (navigator.hardwareConcurrency ?? 8) > 4 && (navigator.deviceMemory ?? 8) > 4;
     renderer = new THREE.WebGLRenderer({
         canvas: document.getElementById('scene3d'),
-        antialias: !isMobile,
+        antialias: !isMobile && !usePost,
         powerPreference: 'high-performance'
     });
     const { clientWidth: width, clientHeight: height } = renderer.domElement;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.5));
+    renderer.setPixelRatio(maxRatio());
     renderer.setSize(width, height, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = SCENE_THEMES[sceneTheme].exposure;
@@ -907,7 +940,7 @@ function initRenderer() {
     // IBL scale is applied by applyEnvIntensity() once the world is built.
     pmrem.dispose();
 
-    if (!isMobile && (navigator.hardwareConcurrency ?? 8) > 4 && (navigator.deviceMemory ?? 8) > 4) {
+    if (usePost) {
         // default composer target is HalfFloat — true HDR chain so bloom
         // reads real energy from fire/emissives instead of clamped LDR
         composer = new EffectComposer(renderer);
@@ -924,7 +957,7 @@ function initRenderer() {
         // the whole dike as an emitter and smeared it into a white cloud. Only the
         // genuinely over-range sources bloom now: fire (col * heat reaches ~1.75)
         // and the additive lamps / flare sprites.
-        bloomPass = new UnrealBloomPass(
+        bloomPass = new SceneBloom(
             new THREE.Vector2(width, height),
             0.34,   // strength
             0.5,    // radius — tight enough that glow hugs its source
@@ -2389,6 +2422,32 @@ function buildPumpHouse() {
         parent.add(pipe);
         return curve;
     };
+    // Batch only rigid siblings inside each pump. Rotors, gauges and
+    // transparent overlays retain independent transforms and sorting.
+    function batchHousing(parent) {
+        const groups = new Map();
+        for (const child of parent.children) {
+            if (!child.isMesh || child.isInstancedMesh || child.material.transparent || !child.geometry.index) continue;
+            const key = [child.material.id, child.castShadow, child.receiveShadow].join('/');
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(child);
+        }
+        for (const parts of groups.values()) {
+            if (parts.length < 3) continue;
+            const geometry = mergeGeometries(parts.map(part => {
+                part.updateMatrix();
+                return part.geometry.clone().applyMatrix4(part.matrix);
+            }));
+            if (!geometry) continue;
+            const first = parts[0];
+            const batch = new THREE.Mesh(geometry, first.material);
+            batch.castShadow = first.castShadow;
+            batch.receiveShadow = first.receiveShadow;
+            parent.remove(...parts);
+            parent.add(batch);
+        }
+    }
+    const studGeometry = new THREE.SphereGeometry(0.035, 6, 5);
     const addFlange = (parent, center, axis, radius) => {
         const direction = axis.clone().normalize();
         const flange = new THREE.Group();
@@ -2401,12 +2460,17 @@ function buildPumpHouse() {
         plate.rotation.x = Math.PI / 2;
         flange.add(plate);
         flange.add(new THREE.Mesh(new THREE.TorusGeometry(radius * 0.74, 0.035, 7, 20), pumpAlloy));
+        const studs = new THREE.InstancedMesh(studGeometry, pumpAlloy, 8);
+        const placement = new THREE.Matrix4();
         for (let bolt = 0; bolt < 8; bolt++) {
             const angle = bolt * Math.PI / 4;
-            const stud = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 5), pumpAlloy);
-            stud.position.set(Math.cos(angle) * radius * 0.78, Math.sin(angle) * radius * 0.78, 0);
-            flange.add(stud);
+            placement.makeTranslation(Math.cos(angle) * radius * 0.78, Math.sin(angle) * radius * 0.78, 0);
+            studs.setMatrixAt(bolt, placement);
         }
+        const detail = new THREE.LOD();
+        detail.addLevel(studs, 0);
+        detail.addLevel(new THREE.Group(), 48, 0.1);
+        flange.add(detail);
         parent.add(flange);
         return flange;
     };
@@ -2614,6 +2678,7 @@ function buildPumpHouse() {
         tag.scale.set(0.72, 0.15, 1);
         tag.position.set(-0.8, 2.42, 0.72);
         pump.add(tag);
+        batchHousing(pump);
         pumpUnits.push({ ...unit, rotor, lampMat, rotationAxis: 'x' });
     });
 
@@ -2948,6 +3013,7 @@ function measureChapters() {
 
 let camCurve, lookCurve;
 function buildCameraRig() {
+    sampledProgress = NaN;
     const us = [], camPts = [], lookPts = [], fovs = [];
     SHOT_DEFS.forEach(s => {
         const r = s.act ? chapterRanges && chapterRanges[s.act] : null;
@@ -3237,6 +3303,12 @@ function buildSprays() {
         u.uRadius = { value: R - 0.55 };
         u.uHeight = { value: EAVE + 0.54 - 0.25 };
         u.uNozzles = { value: cr.nozzles.length };
+        // The shader expands tiny seed positions into a full tank-height curtain.
+        const halfHeight = u.uHeight.value / 2;
+        points.geometry.boundingSphere = new THREE.Sphere(
+            V3(0, -halfHeight, 0), Math.hypot(R + 2, halfHeight + 2)
+        );
+        points.frustumCulled = true;
         points.position.set(tk.x, EAVE + 0.54, tk.z);
         points.visible = false;
         scene.add(points);
@@ -3405,7 +3477,7 @@ const _panelGreen = new THREE.Color(0x1f9c52);  // panel normal / valve open-rea
 const _panelAmber = new THREE.Color(0xfab95b);  // valve open / foam flowing
 const _pumpOff = new THREE.Color(0x223049);
 
-function updateScene(t) {
+function updateScene(t, dt) {
     if (flowTex) flowTex.offset.x = -(t * 0.45) % 1;
     if (heroPipeMat) heroPipeMat.emissiveIntensity = 0.25 + state.flow * (0.75 + 0.2 * Math.sin(t * 3.0));
     if (coreTubeMat) coreTubeMat.opacity = state.flow * 0.55;
@@ -3457,6 +3529,8 @@ function updateScene(t) {
     // Keep zero-intensity fire systems and lights in the scene so ignition
     // does not introduce new shader variants on the first fire frame.
     fires.forEach((f, i) => {
+        f.sys.visible = state.fire > 0 || !state.ready;
+        if (!f.sys.visible) return;
         // each fire flickers on its own rhythm — never a synchronized blob
         const fp = 1 + Math.sin(t * (26 + i * 7.3) + i * 2.1) * 0.06
                      + Math.sin(t * (41 + i * 5.1)) * 0.04;
@@ -3475,6 +3549,7 @@ function updateScene(t) {
         fireGlowMat.opacity = state.fire * 0.25 * clamp((d - 20) / 34, 0, 1);
     }
 
+    smokeSys.visible = state.fire > 0 || !state.ready;
     smokeSys.material.uniforms.uTime.value = t;
     smokeSys.material.uniforms.uIntensity.value = state.fire * 0.9;
     steamSys.material.uniforms.uTime.value = t;
@@ -3598,7 +3673,7 @@ function updateScene(t) {
     /* step 7 — fire pumps start after the pressure gauge reaches 7 bar */
     pumpUnits.forEach(p => {
         const spinning = p.primary ? state.pumpStart : state.jockeyStart;
-        p.rotor.rotation[p.rotationAxis || 'x'] += spinning * (p.primary ? 9 : 17) / 60;
+        p.rotor.rotation[p.rotationAxis || 'x'] += spinning * (p.primary ? 9 : 17) * dt;
         p.lampMat.color.copy(_pumpOff).lerp(_camLedRed, spinning > 0.3 ? 1 : 0);
     });
     if (pumpDischargeFlow) {
@@ -3663,10 +3738,19 @@ function updateScene(t) {
 }
 
 /* ---------- camera rig ---------- */
+let sampledProgress = NaN, sampledFov;
+const railPosition = V3();
 function updateCamera(dt) {
     state.pointerSmooth.x = THREE.MathUtils.damp(state.pointerSmooth.x, state.pointer.x, 5, dt);
     state.pointerSmooth.y = THREE.MathUtils.damp(state.pointerSmooth.y, state.pointer.y, 5, dt);
-    const fov = sampleRig(state.p);
+    // Reuse the rail sample at rest while keeping pointer parallax live.
+    if (sampledProgress !== state.p) {
+        sampledFov = sampleRig(state.p);
+        sampledProgress = state.p;
+        railPosition.copy(_camP);
+    }
+    _camP.copy(railPosition);
+    const fov = sampledFov;
     _lookDir.subVectors(_lookP, _camP).normalize();
     _right.crossVectors(_lookDir, UP).normalize();
     _camP.addScaledVector(_right, state.pointerSmooth.x * 1.3);
@@ -3744,10 +3828,19 @@ function syncRendering() {
     }
 }
 
-function tick() {
+let lastDraw = -Infinity;
+function tick(now) {
     frameId = requestAnimationFrame(tick);
-    const dt = Math.min(clock.getDelta(), 0.05);
     state.targetP = getScrollProgress();
+    // Limit only the quiet establishing shot. Scroll and pointer input
+    // resume full cadence immediately, as do active fire and water.
+    const idle = state.ready && state.p === state.targetP && !state.fire && !state.water
+        && state.pointer.distanceToSquared(state.pointerSmooth) < 1e-8;
+    if (idle && now - lastDraw < 1000 / 30 - 1) return;
+    lastDraw = now;
+    const elapsed = clock.getDelta();
+    const dt = Math.min(elapsed, 0.05);
+    if (state.ready && !idle) adaptResolution(elapsed);
     // Ease scroll input and camera pose in two stages, with a finite stop.
     state.p = reducedMotion || Math.abs(state.p - state.targetP) < 1e-8
         ? state.targetP : THREE.MathUtils.damp(state.p, state.targetP, 7, dt);
@@ -3756,7 +3849,7 @@ function tick() {
     document.body.classList.toggle('foam-camera-active', state.p >= 0.435 && state.p < 0.535);
     if (!reducedMotion) state.time += dt;
     computeStates(state.p);
-    updateScene(state.time);
+    updateScene(state.time, dt);
     updateCamera(dt);
     updateHud();
     // drive film-grade post uniforms

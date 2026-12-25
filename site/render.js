@@ -330,7 +330,6 @@ export function document(key, lang, config) {
         ...(config.origin && { url: config.origin + config.basePath, logo: config.origin + config.basePath + '/assets/safyron-logo.webp' }),
         ...(config.email && { email: config.email }), ...(config.phone && { telephone: config.phone }),
         ...(config.linkedin && { sameAs: [config.linkedin] }) };
-    const sceneImports = JSON.stringify({ imports: { three: config.basePath + '/vendor/three/build/three.module.js', 'three/addons/': config.basePath + '/vendor/three/examples/jsm/' } });
     return `<!doctype html>
 <html lang="${lang}">
 <head>
@@ -344,7 +343,6 @@ export function document(key, lang, config) {
     <script src="${config.basePath}/theme.js"></script>
     <link rel="stylesheet" href="${config.basePath}/styles.css">
     <script type="application/ld+json">${JSON.stringify(schema).replaceAll('<', '\\u003c')}</script>
-    ${key === 'home' ? `<script type="importmap">${sceneImports}</script>` : ''}
     <script type="module" src="${config.basePath}/script.js"></script>
 </head>
 <body class="${key === 'home' ? 'homepage' : 'inner'}">
