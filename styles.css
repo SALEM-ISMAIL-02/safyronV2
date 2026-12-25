@@ -134,7 +134,6 @@ p { color: var(--muted); }
 .hero-copy .actions { margin-bottom: 22px; }
 .hero-copy .text-link { display: inline-flex; align-items: center; min-height: 44px; gap: 8px; }
 #scene3d { display: none; position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; pointer-events: none; }
-.hero-story-links { display: flex; flex-wrap: wrap; gap: 0 20px; }
 .story-acts { display: grid; gap: 12px; padding-block: 24px 36px; }
 .scene-act { display: grid; gap: 12px; }
 .story-panel {
@@ -181,7 +180,11 @@ p { color: var(--muted); }
     overflow: auto; overscroll-behavior: contain;
     opacity: 0; visibility: hidden; pointer-events: none;
     transform: translateY(19px);
-    background: var(--story-overlay);
+    /* Keep the progress track pinned even when the card content scrolls. */
+    background:
+        linear-gradient(to right, var(--accent) var(--card-progress, 0%), var(--line) 0)
+            center top / calc(100% - 24px) 3px no-repeat,
+        var(--story-overlay);
     border-top-color: var(--story-edge);
     transition: opacity .24s ease, transform .32s ease, visibility 0s linear .32s;
 }
@@ -335,8 +338,8 @@ p { color: var(--muted); }
 [data-theme="light"] .trust span + span::before { color: var(--accent); }
 [data-theme="light"] .story-panel {
     box-shadow: 0 16px 40px #11385829;
-    border-top: 3px solid var(--orange-edge);
 }
+[data-theme="light"] .deluge:not([data-scene]) .story-panel { border-top: 3px solid var(--orange-edge); }
 [data-theme="light"] .story-panel-body,
 [data-theme="light"] .section-intro { color: var(--muted); }
 [data-theme="light"] .service-card,

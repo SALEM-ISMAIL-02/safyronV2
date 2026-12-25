@@ -119,9 +119,6 @@ export function buildPage(key, lang, config) {
                     <p class="eyebrow">${e(t.field)}</p>
                     <h1>${e(t.signature)}</h1><p class="lede">${e(t.hero)}</p>
                     <div class="actions">${button(contact(), t.engineer)}${button(url('expertise'), tx('Nos expertises', 'Our expertise'), true)}</div>
-                    <div class="hero-story-links">
-                        <a class="text-link" href="#act-network">${tx('Découvrir les étapes', 'Explore the stages')} <span aria-hidden="true">↓</span></a>
-                    </div>
                 </div></div>
             </section>
             <p class="sr-only">${e(t.scenario)}</p>

@@ -42,10 +42,22 @@ function loadDeluge(root) {
         storyFrame = 0;
         const readingLine = window.innerHeight * .32;
         let nextPanel = null;
-        if (root.dataset.scene === 'ready' && inView && root.getBoundingClientRect().bottom > readingLine) {
-            for (let i = 0; i < beats.length; i++) {
-                if (beats[i].getBoundingClientRect().top > readingLine) break;
+        if (root.dataset.scene === 'ready' && inView) {
+            // Use the same boundaries for the fill and the card handoff.
+            const bottom = root.getBoundingClientRect().bottom;
+            let start, end = bottom;
+            for (let i = 0; bottom > readingLine && i < beats.length; i++) {
+                const top = beats[i].getBoundingClientRect().top;
+                if (top > readingLine) {
+                    end = top;
+                    break;
+                }
+                start = top;
                 nextPanel = panels[i];
+            }
+            if (nextPanel) {
+                const progress = (readingLine - start) / (end - start);
+                nextPanel.style.setProperty('--card-progress', (progress * 100).toFixed(2) + '%');
             }
         }
         if (nextPanel === activePanel) return;
@@ -58,7 +70,7 @@ function loadDeluge(root) {
         if (focusWasInCard) {
             const focusTarget = nextPanel?.querySelector('h2') ??
                 (hero.getBoundingClientRect().bottom > readingLine
-                    ? hero.querySelector('.hero-story-links a')
+                    ? hero.querySelector('.actions a:last-child')
                     : document.getElementById('offre'));
             focusTarget.focus({ preventScroll: true });
         }
