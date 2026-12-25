@@ -15,13 +15,12 @@ import { buildDesert } from './desert.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 /* =====================================================================
-   FILM-GRADE POST SHADER — vignette + chromatic aberration + grain +
+   FILM-GRADE POST SHADER — vignette + chromatic aberration +
    cinematic color-grading on the final framebuffer.
    ===================================================================== */
 const FilmShader = {
     uniforms: {
         tDiffuse: { value: null },
-        uTime: { value: 0 },
         uIntensity: { value: 1.0 },
         uVignette: { value: 0.35 }
     },
@@ -31,11 +30,9 @@ const FilmShader = {
     `,
     fragmentShader: `
         uniform sampler2D tDiffuse;
-        uniform float uTime;
         uniform float uIntensity;
         uniform float uVignette;
         varying vec2 vUv;
-        float rand(vec2 co) { return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453); }
         void main() {
             vec2 uv = vUv;
             vec2 centered = uv - 0.5;
@@ -50,9 +47,6 @@ const FilmShader = {
             float vig = 1.0 - dist * dist * (1.0 + uVignette * 2.0);
             vig = smoothstep(-0.3, 1.0, vig);
             col *= mix(0.5, 1.0, vig);
-            // animated film grain
-            float grain = rand(uv + fract(uTime * 0.017)) * 0.09 * uIntensity;
-            col += grain - 0.045 * uIntensity;
             // color grade: warm highlights / cool shadows
             float luma = dot(col, vec3(0.299, 0.587, 0.114));
             vec3 warm = col + vec3(0.03, 0.01, -0.015) * luma;
@@ -947,9 +941,8 @@ function initRenderer() {
         // 4 — tone mapping / color-space conversion
         composer.addPass(new OutputPass());
 
-        // 5 — film-grade final pass: vignette, grain, chromatic aberration
+        // 5 — film-grade final pass: vignette, chromatic aberration
         filmPass = new ShaderPass(FilmShader);
-        filmPass.uniforms.uTime.value = 0;
         filmPass.uniforms.uIntensity.value = 1.0;
         composer.addPass(filmPass);
     }
@@ -3015,12 +3008,13 @@ function sampleRailRig(p) {
         const a = Math.atan2(tA.z, tA.x);
         const b = Math.atan2(tB.z, tB.x);
         const dYaw = Math.atan2(Math.sin(b - a), Math.cos(b - a)); // wrap to [-PI, PI]
-        targetRoll = clamp(dYaw * 3, -0.16, 0.16);
+        targetRoll = clamp(dYaw * 0.6, -0.035, 0.035);
         return fov;
     }
     camCurve.getPoint(t, _camP);
     lookCurve.getPoint(t, _lookP);
-    return fovs[i];
+    targetRoll = 0;
+    return fovs[i + t];
 }
 
 function sampleRig(p) {
@@ -3629,16 +3623,16 @@ function updateScene(t) {
     const resW = res.end - res.start;
     const cool = ss(state.p, res.start + resW * 0.15, res.start + resW * 0.7);
     _bg.copy(_base).lerp(_warm, state.fire * 0.85).lerp(_cool, cool)
-        .lerp(_bgRed, state.siren * (0.22 + 0.25 * state.strobe));
+        .lerp(_bgRed, state.siren * 0.22);
     scene.background.copy(_bg);
     scene.fog.color.copy(_bg);
     scene.fog.density = SCENE_THEMES[sceneTheme].fogDensity + state.fire * 0.001;
     hemiLight.color.copy(_hemiBase).lerp(_hemiWarm, state.fire * 0.6).lerp(_hemiCool, cool * 0.5)
-        .lerp(_hemiRed, state.siren * (0.15 + 0.25 * state.strobe));
+        .lerp(_hemiRed, state.siren * 0.15);
     hemiLight.intensity = SCENE_THEMES[sceneTheme].hemiBase + state.fire * 0.25;
     // sky dome follows the alarm, then relaxes to normal night in Resolution
     if (skyMat) {
-        const sirenSky = state.siren * (0.3 + 0.5 * state.strobe);
+        const sirenSky = state.siren * 0.3;
         skyMat.uniforms.topColor.value.copy(_skyTopBase).lerp(_skyTopRed, sirenSky);
         skyMat.uniforms.horizonColor.value.copy(_skyHorBase).lerp(_skyHorRed, sirenSky);
     }
@@ -3655,7 +3649,6 @@ function updateScene(t) {
         lamp.mat.color.copy(lamp.white ? _sirenWhiteLight : _sirenRedLight)
             .multiplyScalar(0.1 + glow);
     });
-        starsMat.opacity = 0.5 + 0.18 * Math.sin(t * 0.6);
 
     // heat haze intensifies with fire (kept subtle — part of the scene, not a glare)
     if (heatHaze) {
@@ -3670,15 +3663,14 @@ function updateScene(t) {
 }
 
 /* ---------- camera rig ---------- */
-function updateCamera(t, dt) {
+function updateCamera(dt) {
     state.pointerSmooth.x = THREE.MathUtils.damp(state.pointerSmooth.x, state.pointer.x, 5, dt);
     state.pointerSmooth.y = THREE.MathUtils.damp(state.pointerSmooth.y, state.pointer.y, 5, dt);
     const fov = sampleRig(state.p);
     _lookDir.subVectors(_lookP, _camP).normalize();
     _right.crossVectors(_lookDir, UP).normalize();
     _camP.addScaledVector(_right, state.pointerSmooth.x * 1.3);
-    _camP.y += -state.pointerSmooth.y * 0.7 + Math.sin(t * 0.45) * 0.18;
-    // critical-damped spring smoothing — faster, no velocity kink between acts
+    _camP.y += -state.pointerSmooth.y * 0.7;
     const k = reducedMotion ? 1 : 1 - Math.exp(-8 * dt);
     if (!smoothInit) {
         smoothPos.copy(_camP); smoothLook.copy(_lookP); smoothFov = fov;
@@ -3695,17 +3687,9 @@ function updateCamera(t, dt) {
     // passes near +Z (where shortest-arc quaternions are ill-defined)
     camera.lookAt(smoothLook);
     // cinematic bank = controlled twist around the view axis
-    if (Math.abs(state.roll) > 0.0005 && !reducedMotion) {
+    if (Math.abs(state.roll) > 1e-7 && !reducedMotion) {
         const fwd = V3().subVectors(smoothLook, smoothPos).normalize();
         camera.quaternion.premultiply(_q.setFromAxisAngle(fwd, state.roll));
-    }
-    // Keep alarm motion subtle so camera poles, panel indicators, and gauges
-    // remain easy to follow while the camera is moving.
-    if (state.alarm > 0.01 && !reducedMotion) {
-        const s = state.alarm * 0.006;
-        camera.position.x += (Math.sin(t * 31.71) * 0.5 + Math.cos(t * 13.17) * 0.5) * s;
-        camera.position.y += (Math.sin(t * 23.41) * 0.5 + Math.cos(t * 17.83) * 0.5) * s;
-        camera.position.z += (Math.sin(t * 41.91) * 0.5 + Math.cos(t * 29.29) * 0.5) * s;
     }
     // Widen the portrait lens and frame the action above the active overlay.
     // The rig, camera positions and timing stay identical on all screens.
@@ -3719,7 +3703,7 @@ function updateCamera(t, dt) {
         const pan = 0.15 * overview * portrait;
         const lift = (0.105 + 0.08 * overview) * portrait;
         camera.setViewOffset(camera.aspect, 1, pan * camera.aspect, lift, camera.aspect, 1);
-    } else if (camera.view?.enabled || Math.abs(camera.fov - fovY) > 0.02) {
+    } else if (camera.view?.enabled || camera.fov !== fovY) {
         camera.fov = fovY;
         camera.clearViewOffset();
     }
@@ -3764,18 +3748,19 @@ function tick() {
     frameId = requestAnimationFrame(tick);
     const dt = Math.min(clock.getDelta(), 0.05);
     state.targetP = getScrollProgress();
-    state.p = reducedMotion ? state.targetP : THREE.MathUtils.damp(state.p, state.targetP, 3.4, dt);
+    // Ease scroll input and camera pose in two stages, with a finite stop.
+    state.p = reducedMotion || Math.abs(state.p - state.targetP) < 1e-8
+        ? state.targetP : THREE.MathUtils.damp(state.p, state.targetP, 7, dt);
     document.body.classList.toggle('signal-camera-active', state.p >= SIGNAL_TRAVEL_START && state.p <= SIGNAL_TRAVEL_END);
     document.body.classList.toggle('valve-camera-active', state.p >= 0.35 && state.p < 0.425);
     document.body.classList.toggle('foam-camera-active', state.p >= 0.435 && state.p < 0.535);
     if (!reducedMotion) state.time += dt;
-        computeStates(state.p);
+    computeStates(state.p);
     updateScene(state.time);
-    updateCamera(state.time, dt);
+    updateCamera(dt);
     updateHud();
     // drive film-grade post uniforms
     if (filmPass) {
-        filmPass.uniforms.uTime.value = state.time;
         filmPass.uniforms.uIntensity.value = 1.0 + state.alarm * 0.15;
         filmPass.uniforms.uVignette.value = 0.35 + state.fire * 0.2;
     }
